@@ -2,6 +2,7 @@ package com.eygarxion.eygarsbosses.enderdragon.client;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
@@ -13,13 +14,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
+
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-/** Camera shake and the expanding shock-wave rings of dust on the ground. */
 public final class CameraShake {
     private CameraShake() {}
 
@@ -46,7 +47,10 @@ public final class CameraShake {
         shake *= 0.86f;
         if (shake < 0.002f) shake = 0;
         Level lv = Minecraft.getInstance().level;
-        if (lv == null) { RINGS.clear(); return; }
+        if (lv == null) {
+            RINGS.clear();
+            return;
+        }
         Iterator<Ring> it = RINGS.iterator();
         while (it.hasNext()) {
             Ring ring = it.next();
@@ -59,9 +63,26 @@ public final class CameraShake {
                 double x = ring.c().x + Math.cos(a) * rr, z = ring.c().z + Math.sin(a) * rr;
                 double gy = DragonBrain.groundAt(lv, x, z, ring.c().y + 3);
                 if (Double.isNaN(gy)) continue;
-                lv.addParticle(new BlockParticleOption(ParticleTypes.BLOCK, bs), x, gy + 0.15, z, Math.cos(a) * 0.2, 0.2, Math.sin(a) * 0.2);
-                if (i % 2 == 0) lv.addParticle(new DustParticleOptions(RING_DUST, 2.0f), x, gy + 0.4, z, 0, 0.02, 0);
-                if (i % 4 == 0) lv.addParticle(ParticleTypes.CLOUD, x, gy + 0.3, z, Math.cos(a) * 0.15, 0.02, Math.sin(a) * 0.15);
+                lv.addParticle(
+                        new BlockParticleOption(ParticleTypes.BLOCK, bs),
+                        x,
+                        gy + 0.15,
+                        z,
+                        Math.cos(a) * 0.2,
+                        0.2,
+                        Math.sin(a) * 0.2);
+                if (i % 2 == 0)
+                    lv.addParticle(
+                            new DustParticleOptions(RING_DUST, 2.0f), x, gy + 0.4, z, 0, 0.02, 0);
+                if (i % 4 == 0)
+                    lv.addParticle(
+                            ParticleTypes.CLOUD,
+                            x,
+                            gy + 0.3,
+                            z,
+                            Math.cos(a) * 0.15,
+                            0.02,
+                            Math.sin(a) * 0.15);
             }
             if (age >= ring.life()) it.remove();
         }
@@ -70,7 +91,11 @@ public final class CameraShake {
     public static void onCamera(ViewportEvent.ComputeCameraAngles e) {
         float k = shake * (float) DragonConfig.cd(DragonConfig.CAMERA_SHAKE, 1.0);
         if (k <= 0) return;
-        double t = (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0) + e.getPartialTick();
+        double t =
+                (Minecraft.getInstance().level != null
+                                ? Minecraft.getInstance().level.getGameTime()
+                                : 0)
+                        + e.getPartialTick();
         float amp = k * 3.2f;
         e.setYaw(e.getYaw() + (float) (Math.sin(t * 2.9) + Math.sin(t * 5.3) * 0.5) * amp);
         e.setPitch(e.getPitch() + (float) (Math.cos(t * 3.4) + Math.sin(t * 7.1) * 0.4) * amp);

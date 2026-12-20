@@ -9,13 +9,15 @@ import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.util.Mth;
 
-/** Purple flame licks: grow, rise, shrink and fade like vanilla fire, always full-bright. */
 public class EnderFlameParticle extends TextureSheetParticle {
     private final float baseSize;
 
-    protected EnderFlameParticle(ClientLevel level, double x, double y, double z, double vx, double vy, double vz) {
+    protected EnderFlameParticle(
+            ClientLevel level, double x, double y, double z, double vx, double vy, double vz) {
         super(level, x, y, z, vx, vy, vz);
-        this.xd = vx; this.yd = vy; this.zd = vz;
+        this.xd = vx;
+        this.yd = vy;
+        this.zd = vz;
         this.friction = 0.92f;
         this.gravity = -0.02f;
         this.lifetime = 10 + random.nextInt(14);
@@ -57,7 +59,15 @@ public class EnderFlameParticle extends TextureSheetParticle {
         }
 
         @Override
-        public Particle createParticle(SimpleParticleType type, ClientLevel level, double x, double y, double z, double vx, double vy, double vz) {
+        public Particle createParticle(
+                SimpleParticleType type,
+                ClientLevel level,
+                double x,
+                double y,
+                double z,
+                double vx,
+                double vy,
+                double vz) {
             EnderFlameParticle p = new EnderFlameParticle(level, x, y, z, vx, vy, vz);
             p.pickSprite(sprites);
             return p;

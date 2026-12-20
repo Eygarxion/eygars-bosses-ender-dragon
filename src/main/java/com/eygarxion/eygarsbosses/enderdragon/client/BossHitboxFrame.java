@@ -2,15 +2,11 @@ package com.eygarxion.eygarsbosses.enderdragon.client;
 
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
-/**
- * At the start of every frame (before the crosshair is resolved and before anything is drawn) the boss hitboxes are
- * rebuilt for that frame: interpolated position and animation time. So what you aim at, what F3+B shows and the
- * model on screen are the same moment.
- */
 public final class BossHitboxFrame {
     private BossHitboxFrame() {}
 

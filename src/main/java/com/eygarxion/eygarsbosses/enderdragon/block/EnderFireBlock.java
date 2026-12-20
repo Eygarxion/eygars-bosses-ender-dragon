@@ -1,7 +1,9 @@
 package com.eygarxion.eygarsbosses.enderdragon.block;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
+import com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry;
 import com.mojang.serialization.MapCodec;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -13,6 +15,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -24,21 +27,14 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+
 import org.joml.Vector3f;
 
-/**
- * Purple dragon fire. Placed by fireballs and the breath.
- *  - burns for a configurable 5-8 s and then removes itself (scheduled tick;
- *    a random tick is a second safety net, so it can never stay forever)
- *  - hurts living entities standing in it (not the dragon)
- *  - does NOT spread and does NOT burn/destroy any block
- */
 public class EnderFireBlock extends Block {
     public static final MapCodec<EnderFireBlock> CODEC = simpleCodec(EnderFireBlock::new);
     private static final VoxelShape SHAPE = Block.box(0, 0, 0, 16, 1, 16);
     public static final Vector3f PURPLE = new Vector3f(0.72f, 0.28f, 1.0f);
 
-    /** fire left by the ultimate burns much longer */
     public static final BooleanProperty LONG = BooleanProperty.create("long");
 
     public EnderFireBlock(Properties props) {
@@ -60,28 +56,30 @@ public class EnderFireBlock extends Block {
         return CODEC;
     }
 
-    /** Place fire at pos if it can stand there. Returns true when placed. */
     public static boolean tryPlace(Level level, BlockPos pos) {
         return place(level, pos, false);
     }
 
     private static boolean place(Level level, BlockPos pos, boolean longFire) {
         BlockState here = level.getBlockState(pos);
-        if (!(here.isAir() || here.is(com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry.ENDER_FIRE.get()))) return false;
+        if (!(here.isAir() || here.is(ModRegistry.ENDER_FIRE.get()))) return false;
         BlockPos below = pos.below();
         if (!level.getBlockState(below).isFaceSturdy(level, below, Direction.UP)) return false;
-        if (level.getBlockState(below).is(Blocks.BEDROCK)) return false;   // keep the exit portal frame clean
-        if (!longFire && here.is(com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry.ENDER_FIRE.get()) && here.getValue(LONG)) return false;
-        return level.setBlock(pos, com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry.ENDER_FIRE.get().defaultBlockState().setValue(LONG, longFire), 3);
+        if (level.getBlockState(below).is(Blocks.BEDROCK)) return false;
+        if (!longFire && here.is(ModRegistry.ENDER_FIRE.get()) && here.getValue(LONG)) return false;
+        return level.setBlock(
+                pos, ModRegistry.ENDER_FIRE.get().defaultBlockState().setValue(LONG, longFire), 3);
     }
 
     @Override
-    protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
+    protected VoxelShape getShape(
+            BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
         return SHAPE;
     }
 
     @Override
-    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState old, boolean moving) {
+    protected void onPlace(
+            BlockState state, Level level, BlockPos pos, BlockState old, boolean moving) {
         if (!level.isClientSide) {
             int min = DragonConfig.i(DragonConfig.FIRE_LIFETIME_MIN, 100);
             int max = Math.max(min, DragonConfig.i(DragonConfig.FIRE_LIFETIME_MAX, 160));
@@ -104,8 +102,8 @@ public class EnderFireBlock extends Block {
     }
 
     @Override
-    protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        // safety net: never permanent (long fire survives a couple of random ticks)
+    protected void randomTick(
+            BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (!state.getValue(LONG) || random.nextInt(4) == 0) level.removeBlock(pos, false);
     }
 
@@ -116,36 +114,86 @@ public class EnderFireBlock extends Block {
     }
 
     @Override
-    protected BlockState updateShape(BlockState state, Direction dir, BlockState neighbor, LevelAccessor level, BlockPos pos, BlockPos npos) {
+    protected BlockState updateShape(
+            BlockState state,
+            Direction dir,
+            BlockState neighbor,
+            LevelAccessor level,
+            BlockPos pos,
+            BlockPos npos) {
         return canSurvive(state, level, pos) ? state : Blocks.AIR.defaultBlockState();
     }
 
     @Override
     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity) {
-        if (level.isClientSide || !(entity instanceof LivingEntity le) || entity instanceof EnderDragon) return;
+        if (level.isClientSide) return;
+        if (entity instanceof ItemEntity item) {
+            // Same as vanilla fire. ItemEntity.hurt already skips fire-resistant items and
+            // keeps the nether star's own rules.
+            if (!item.fireImmune()) {
+                item.setRemainingFireTicks(item.getRemainingFireTicks() + 1);
+                if (item.getRemainingFireTicks() == 0) item.igniteForSeconds(8.0f);
+            }
+            item.hurt(level.damageSources().inFire(), 1.0f);
+            return;
+        }
+        if (!(entity instanceof LivingEntity le) || entity instanceof EnderDragon) return;
         if (entity.tickCount % 10 == 0) {
-            le.hurt(level.damageSources().dragonBreath(), (float) DragonConfig.d(DragonConfig.FIRE_DAMAGE, 3.0));
+            le.hurt(
+                    level.damageSources().dragonBreath(),
+                    (float) DragonConfig.d(DragonConfig.FIRE_DAMAGE, 3.0));
         }
     }
 
     @Override
     public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource r) {
         if (r.nextInt(24) == 0) {
-            level.playLocalSound(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, SoundEvents.FIRE_AMBIENT, SoundSource.BLOCKS,
-                    0.6f + r.nextFloat() * 0.4f, 0.55f + r.nextFloat() * 0.3f, false);
+            level.playLocalSound(
+                    pos.getX() + 0.5,
+                    pos.getY() + 0.5,
+                    pos.getZ() + 0.5,
+                    SoundEvents.FIRE_AMBIENT,
+                    SoundSource.BLOCKS,
+                    0.6f + r.nextFloat() * 0.4f,
+                    0.55f + r.nextFloat() * 0.3f,
+                    false);
         }
         if (r.nextInt(2) == 0) {
-            double x = pos.getX() + 0.2 + r.nextDouble() * 0.6, y = pos.getY() + 0.2 + r.nextDouble() * 0.5, z = pos.getZ() + 0.2 + r.nextDouble() * 0.6;
-            level.addParticle(com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry.ENDER_FLAME.get(), x, y, z, 0, 0.02 + r.nextDouble() * 0.03, 0);
+            double x = pos.getX() + 0.2 + r.nextDouble() * 0.6,
+                    y = pos.getY() + 0.2 + r.nextDouble() * 0.5,
+                    z = pos.getZ() + 0.2 + r.nextDouble() * 0.6;
+            level.addParticle(
+                    ModRegistry.ENDER_FLAME.get(), x, y, z, 0, 0.02 + r.nextDouble() * 0.03, 0);
         }
         if (r.nextInt(4) == 0) {
-            level.addParticle(ParticleTypes.SMOKE, pos.getX() + r.nextDouble(), pos.getY() + 0.8, pos.getZ() + r.nextDouble(), 0, 0.03, 0);
+            level.addParticle(
+                    ParticleTypes.SMOKE,
+                    pos.getX() + r.nextDouble(),
+                    pos.getY() + 0.8,
+                    pos.getZ() + r.nextDouble(),
+                    0,
+                    0.03,
+                    0);
         }
         if (r.nextInt(8) == 0) {
-            level.addParticle(new DustParticleOptions(PURPLE, 1.2f), pos.getX() + r.nextDouble(), pos.getY() + 0.3 + r.nextDouble() * 0.7, pos.getZ() + r.nextDouble(), 0, 0.05, 0);
+            level.addParticle(
+                    new DustParticleOptions(PURPLE, 1.2f),
+                    pos.getX() + r.nextDouble(),
+                    pos.getY() + 0.3 + r.nextDouble() * 0.7,
+                    pos.getZ() + r.nextDouble(),
+                    0,
+                    0.05,
+                    0);
         }
         if (r.nextInt(6) == 0) {
-            level.addParticle(ParticleTypes.PORTAL, pos.getX() + r.nextDouble(), pos.getY() + 0.2, pos.getZ() + r.nextDouble(), 0, 0.2, 0);
+            level.addParticle(
+                    ParticleTypes.PORTAL,
+                    pos.getX() + r.nextDouble(),
+                    pos.getY() + 0.2,
+                    pos.getZ() + r.nextDouble(),
+                    0,
+                    0.2,
+                    0);
         }
     }
 }

@@ -1,7 +1,9 @@
 package com.eygarxion.eygarsbosses.enderdragon.mixin;
 
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.level.dimension.end.EndDragonFight;
+
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
@@ -14,10 +16,9 @@ public interface EnderDragonAccessor {
     @Accessor("dragonFight")
     void eygarsDragon$setFight(EndDragonFight fight);
 
-    /** vanilla crystal healing */
     @Invoker("checkCrystals")
     void eygarsDragon$checkCrystals();
 
     @Invoker("reallyHurt")
-    boolean eygarsDragon$reallyHurt(net.minecraft.world.damagesource.DamageSource src, float amount);
+    boolean eygarsDragon$reallyHurt(DamageSource src, float amount);
 }
