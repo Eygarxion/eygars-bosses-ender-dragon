@@ -1,0 +1,1 @@
+{ "type": "neoforge:add_features", "biomes": "minecraft:the_end", "features": "eygars_ender_dragon:dragon_arena", "step": "raw_generation" }

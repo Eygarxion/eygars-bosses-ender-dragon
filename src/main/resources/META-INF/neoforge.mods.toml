@@ -1,0 +1,40 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All Rights Reserved"
+issueTrackerURL = "https://github.com/Eygarxion/eygars-bosses-ender-dragon/issues"
+
+[[mods]]
+modId = "eygars_ender_dragon"
+version = "${version}"
+displayName = "Eygar's Bosses - Ender Dragon"
+authors = "Eygarxion"
+logoFile = "logo.png"
+logoBlur = false
+description = '''
+Rebuilds the Ender Dragon as an end-game fight: a four-legged dragon that sleeps on its own End island, fights in the air and on the ground with claws, bites, tail strikes, stomps and purple fire, and pours a once-per-life ultimate breath that only the obsidian pillars stop.
+Standalone: it needs no other Eygar's Bosses mod.
+'''
+
+[[mixins]]
+config = "eygars_ender_dragon.mixins.json"
+
+[[dependencies.eygars_ender_dragon]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.150,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.eygars_ender_dragon]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.eygars_ender_dragon]]
+modId = "geckolib"
+type = "required"
+versionRange = "[4.9,)"
+ordering = "AFTER"
+side = "BOTH"

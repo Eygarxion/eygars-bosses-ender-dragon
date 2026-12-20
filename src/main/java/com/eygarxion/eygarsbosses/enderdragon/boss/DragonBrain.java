@@ -1,0 +1,1602 @@
+package com.eygarxion.eygarsbosses.enderdragon.boss;
+
+import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
+import com.eygarxion.eygarsbosses.enderdragon.block.EnderFireBlock;
+import com.eygarxion.eygarsbosses.enderdragon.entity.EnderFireballEntity;
+import com.eygarxion.eygarsbosses.enderdragon.mixin.EnderDragonAccessor;
+import com.eygarxion.eygarsbosses.enderdragon.mixin.EnderDragonPartAccessor;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.boss.EnderDragonPart;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.dimension.end.EndDragonFight;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * Server-side brain of the dragon. Replaces vanilla EnderDragon.aiStep().
+ *
+ * Timings mirror the baked animations (1 animation second = 20 ticks), so the
+ * damage of a claw lands exactly on the frame the claw sweeps, the stomp's
+ * shock wave starts on the impact frame, etc.
+ */
+public class DragonBrain {
+    // animation-synchronised timings (ticks)
+    static final int T_WAKE = 140, T_ROAR = 52, T_TAKEOFF = 44, T_LAND = 36, T_LAND_CONTACT = 17;
+    static final int T_FIREBALL = 20, T_FIREBALL_SPAWN = 9, T_CHARGE = 52, T_BREATH_END = 20;
+    static final int T_CLAW = 30, T_CLAW_HIT = 12, T_STOMP = 38, T_STOMP_HIT = 20, T_TAIL = 40, T_TAIL_HIT = 21, T_GROUND_ROAR = 52;
+    static final int TAKEOFF_LIFT = 13, TAKEOFF_SLAM = 15;
+    // new attacks (ticks of the baked animations)
+    static final int T_CLAW_A = 11, T_CLAW_B = 15;                 // window in which the talons rake
+    static final int T_PIN = 60, T_PIN_HIT = 16, T_PIN_RELEASE = 46;
+    static final int T_BITE = 26, T_BITE_A = 10, T_BITE_B = 13;
+    static final int T_GRAB = 64, T_GRAB_THROW = 52;
+    static final int T_TAIL_A = 13, T_TAIL_B = 23;
+    static final int T_SLAM = 44, T_SLAM_HIT = 21;
+    static final int T_STRAFE_START = 12;
+    static final int T_ULT_RISE = 50, T_ULT_CHARGE = 120, T_ULT_BURST = 112, T_ULT_END = 32;
+
+    private final EnderDragon d;
+    private boolean initialised;
+    private int state = DragonData.FLY, stateTicks, stateSeq;
+    private int action = DragonData.NONE, actionTicks, actionSeq;
+    private int savedState = -1;
+    private LivingEntity target;
+    private int noTargetTicks;
+    private Vec3 waypoint;
+    private Vec3 landingSpot;
+    private boolean approachLanding;
+    private Vec3 hoverPoint;
+    private int attackTimer = 120;
+    private int groundTicks, groundCooldown = 160, groundAttackTimer;
+    private int glideTimer = 160;
+    private boolean enraged;
+    private Vec3 breathAim = new Vec3(0, 0, 1);
+    private int breathTicksLeft;
+    private double vy;
+    private Vec3 sleepAnchor;
+    private float sleepYaw;
+    // flight steering
+    private int waypointTicks, approachTicks, tailStreak;
+    private boolean returningHome;
+    private int aloneTicks;
+    private long lastPlayerTime = -1;
+    // fireball volleys are spat one at a time
+    private int spitsLeft, spitDelay;
+    // strafing run across the island
+    private Vec3 strafeA, strafeB;
+    private int strafePhase;          // 0 none, 1 approach A, 2 burning run A->B
+    // grabbed / pinned victims
+    private LivingEntity held;
+    private Vec3 heldVel = Vec3.ZERO;
+    // ultimate (once per dragon life)
+    private boolean ultUsed, ultPending;
+    private Vec3 ultPoint;
+    private Vec3 ultAim = new Vec3(0, -1, 0);
+    private int ultTicksLeft;
+    private final java.util.Set<Integer> hitThisAction = new java.util.HashSet<>();
+
+    public DragonBrain(EnderDragon dragon) {
+        this.d = dragon;
+    }
+
+    // ------------------------------------------------------------- helpers
+    public int state() { return state; }
+    public int action() { return action; }
+    public LivingEntity target() { return target; }
+
+    private static double sf() { return DragonConfig.scale() / 1.6; }
+
+    private double aggression() {
+        double hp = d.getHealth() / Math.max(1f, d.getMaxHealth());
+        return 1.0 + (1.0 - hp) * DragonConfig.d(DragonConfig.AGGRESSION_SCALE, 1.0);
+    }
+
+    public static Vec3 forward(float yaw) {
+        float r = yaw * Mth.DEG_TO_RAD;
+        return new Vec3(-Mth.sin(r), 0, Mth.cos(r));
+    }
+
+    /** model point (Blockbench px, facing -Z) -> world, exactly like the renderer: Ry(180 - yaw) * scale */
+    public static Vec3 modelToWorld(EnderDragon d, float[] p, float yaw) {
+        double s = DragonConfig.scale() / 16.0;
+        double x = p[0] * s, y = p[1] * s, z = p[2] * s;
+        double th = Math.toRadians(180.0 - yaw);
+        double c = Math.cos(th), sn = Math.sin(th);
+        return new Vec3(d.getX() + x * c + z * sn, d.getY() + y, d.getZ() - x * sn + z * c);
+    }
+
+    private static float yawTo(Vec3 from, Vec3 to) {
+        return (float) (Mth.atan2(-(to.x - from.x), to.z - from.z) * Mth.RAD_TO_DEG);
+    }
+
+    private ServerLevel level() { return (ServerLevel) d.level(); }
+
+    private void setState(int s) {
+        state = s;
+        stateTicks = 0;
+        stateSeq++;
+        d.getEntityData().set(DragonData.STATE, s | ((stateSeq & 0xFFFFFF) << 8));
+    }
+
+    private void setAction(int a) {
+        hitThisAction.clear();
+        if (a != DragonData.PIN && a != DragonData.GRAB) held = null;
+        if ((action == DragonData.BREATH_FIRE || action == DragonData.STRAFE_FIRE || action == DragonData.BREATH_CHARGE)
+                && a != DragonData.BREATH_FIRE && a != DragonData.STRAFE_FIRE && a != DragonData.BREATH_CHARGE && state != DragonData.ULT_FIRE) clearJet();
+        action = a;
+        actionTicks = 0;
+        actionSeq++;
+        d.getEntityData().set(DragonData.ACTION, a | ((actionSeq & 0xFFFFFF) << 8));
+    }
+
+    public void forceState(int s) {
+        setAction(DragonData.NONE);
+        if (DragonData.ultimate(s)) { ultUsed = false; startUltimate(); return; }   // test command: run the real sequence
+        setState(s);
+        if (s == DragonData.SLEEP) placeSleeping();
+    }
+    public void forceAction(int a) { setAction(a); if (a == DragonData.BREATH_FIRE) breathTicksLeft = DragonConfig.i(DragonConfig.BREATH_TICKS, 120); }
+
+    private BlockPos origin() {
+        BlockPos o = d.getFightOrigin();
+        return o == null ? BlockPos.ZERO : o;
+    }
+
+    /** highest collision surface at (x,z) searching downward from y0 (NaN if none within 64 blocks) */
+    public static double groundAt(net.minecraft.world.level.Level level, double x, double z, double y0) {
+        BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+        int top = Mth.floor(y0);
+        for (int y = top; y > top - 64 && y > level.getMinBuildHeight(); y--) {
+            mp.set(Mth.floor(x), y, Mth.floor(z));
+            var st = level.getBlockState(mp);
+            if (st.isAir()) continue;
+            VoxelShape sh = st.getCollisionShape(level, mp);
+            if (!sh.isEmpty()) return y + sh.max(net.minecraft.core.Direction.Axis.Y);
+        }
+        return Double.NaN;
+    }
+
+    private double surfaceY(double x, double z) {
+        return level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z));
+    }
+
+    private boolean validTarget(LivingEntity e) {
+        if (e == null || !e.isAlive() || e.level() != d.level()) return false;
+        if (e instanceof Player p) {
+            if (p.isSpectator()) return false;
+            if (p.isCreative() && !DragonConfig.b(DragonConfig.TARGET_CREATIVE, false)) return false;
+        }
+        return e.distanceToSqr(d) < 220 * 220;
+    }
+
+    private LivingEntity findTarget(double maxDist) {
+        LivingEntity best = null;
+        double bd = maxDist * maxDist;
+        for (ServerPlayer p : level().players()) {
+            if (!validTarget(p)) continue;
+            double dd = p.distanceToSqr(d);
+            if (dd < bd) { bd = dd; best = p; }
+        }
+        return best;
+    }
+
+    private void sound(SoundEvent ev, float vol, float pitch) {
+        level().playSound(null, d.getX(), d.getY(), d.getZ(), ev, SoundSource.HOSTILE, vol, pitch);
+    }
+
+    // ------------------------------------------------------------ lifecycle
+    private void init() {
+        initialised = true;
+        double s = DragonConfig.scale() / 1.6;
+        d.noPhysics = true;
+        d.setNoGravity(true);
+        var hp = d.getAttribute(Attributes.MAX_HEALTH);
+        double want = DragonConfig.d(DragonConfig.MAX_HEALTH, 640.0);
+        if (hp != null && hp.getBaseValue() != want) {
+            float frac = d.getHealth() / Math.max(1f, d.getMaxHealth());
+            hp.setBaseValue(want);
+            d.setHealth(savedState < 0 ? (float) want : (float) (want * frac));
+        }
+        // the End's FIRST dragon sleeps at its nest; a dragon summoned again with crystals flies in.
+        EndDragonFight fight = ((EnderDragonAccessor) d).eygarsDragon$getFight();
+        boolean firstDragon = fight == null || !fight.hasPreviouslyKilledDragon();
+        // nobody has been near it for a long time (everyone died / left): it went back to sleep
+        boolean abandoned = savedState >= 0 && savedState != DragonData.DEATH && savedState != DragonData.DEATH_FALL
+                && lastPlayerTime >= 0 && d.level().getGameTime() - lastPlayerTime > 600;
+        if (abandoned) savedState = DragonData.SLEEP;
+        if (savedState == DragonData.SLEEP || (savedState < 0 && firstDragon && DragonConfig.b(DragonConfig.SLEEP_ON_FIRST_FIGHT, true))) {
+            setState(DragonData.SLEEP);
+            placeSleeping();
+        } else if (savedState >= 0 && DragonData.onGround(savedState) && savedState != DragonData.DEATH) {
+            setState(DragonData.GROUND);
+        } else {
+            setState(DragonData.FLY);
+        }
+    }
+
+    /** Lie down at its nest. The place is searched, not fixed: mods that rebuild the End
+     *  (e.g. YUNG's Better End Island) change the terrain, so candidate spots around the exit
+     *  portal, inside the ring of obsidian pillars, are scored on how flat and free the whole
+     *  footprint of the curled-up dragon is. The chosen spot is remembered (saved). */
+    private void placeSleeping() {
+        if (sleepAnchor == null) findSleepSpot();
+        d.setPos(sleepAnchor);
+        d.setYRot(sleepYaw);
+        d.yRotO = sleepYaw;
+        d.yBodyRot = sleepYaw;
+        d.setDeltaMovement(Vec3.ZERO);
+    }
+
+    private void findSleepSpot() {
+        // our own island: the dragon has a real nest, curled up facing the exit portal
+        if (com.eygarxion.eygarsbosses.enderdragon.world.EndIsland.isOurIsland(d.level())) {
+            BlockPos n = com.eygarxion.eygarsbosses.enderdragon.world.EndIsland.nest(d.level());
+            sleepAnchor = new Vec3(n.getX() + 0.5, n.getY(), n.getZ() + 0.5);
+            sleepYaw = yawTo(sleepAnchor, new Vec3(0.5, 0, 0.5));
+            return;
+        }
+        BlockPos o = origin();
+        double ox = o.getX() + 0.5, oz = o.getZ() + 0.5;
+        double best = Double.MAX_VALUE;
+        Vec3 bestPos = null;
+        float bestYaw = 90f;
+        double sc = DragonConfig.scale() / 16.0;
+        // footprint of the sleeping C-shape in model px (right, forward): body, head, tail, draped wing
+        double[][] foot = {{0, 0}, {0, 60}, {0, -60}, {-40, 0}, {-40, 60}, {40, 0}, {70, 40}, {90, -20}, {60, 80}, {20, -100}, {-30, -80}, {40, -60}};
+        for (double r = 15; r <= 31; r += 4) {
+            for (int a = 0; a < 16; a++) {
+                double ang = a * Math.PI / 8;
+                double cx = ox + Math.cos(ang) * r, cz = oz + Math.sin(ang) * r;
+                double gy = surfaceY(cx, cz);
+                if (gy < d.level().getMinBuildHeight() + 5) continue;            // over the void
+                float yawToPortal = yawTo(new Vec3(cx, 0, cz), new Vec3(ox, 0, oz));
+                for (float dyaw : new float[]{0f, 40f, -40f}) {
+                    float yaw = yawToPortal + dyaw;
+                    double spread = 0;
+                    boolean ok = true;
+                    for (double[] f : foot) {
+                        Vec3 w = modelToWorldAt(cx, gy, cz, new float[]{(float) f[0], 0f, (float) -f[1]}, yaw, sc);
+                        double h = surfaceY(w.x, w.z);
+                        if (h < d.level().getMinBuildHeight() + 5 || h > gy + 2.5) { ok = false; break; }   // void or a wall / pillar
+                        spread = Math.max(spread, Math.abs(h - gy));
+                    }
+                    if (!ok) continue;
+                    double score = spread * 4 + Math.abs(r - 19) * 0.3 + Math.abs(dyaw) * 0.01;
+                    if (score < best) { best = score; bestPos = new Vec3(cx, gy, cz); bestYaw = yaw; }
+                }
+            }
+        }
+        if (bestPos == null) {       // nothing suitable: fall back to the old spot east of the portal
+            double gx = ox + 17.0 * sf();
+            bestPos = new Vec3(gx, surfaceY(gx, oz), oz);
+            bestYaw = 90f;
+        }
+        sleepAnchor = bestPos;
+        sleepYaw = bestYaw;
+    }
+
+    private static Vec3 modelToWorldAt(double px, double py, double pz, float[] p, float yaw, double s) {
+        double x = p[0] * s, y = p[1] * s, z = p[2] * s;
+        double th = Math.toRadians(180.0 - yaw);
+        double c = Math.cos(th), sn = Math.sin(th);
+        return new Vec3(px + x * c + z * sn, py + y, pz - x * sn + z * c);
+    }
+
+    public void save(CompoundTag tag) {
+        tag.putInt("RtedState", DragonData.ultimate(state) ? DragonData.FLY : state);
+        tag.putBoolean("RtedUltUsed", ultUsed);
+        tag.putLong("RtedLastPlayer", lastPlayerTime);
+        if (sleepAnchor != null) {
+            tag.putDouble("RtedNestX", sleepAnchor.x); tag.putDouble("RtedNestY", sleepAnchor.y); tag.putDouble("RtedNestZ", sleepAnchor.z);
+            tag.putFloat("RtedNestYaw", sleepYaw);
+        }
+    }
+
+    public void load(CompoundTag tag) {
+        if (tag.contains("RtedState")) savedState = tag.getInt("RtedState");
+        ultUsed = tag.getBoolean("RtedUltUsed");
+        if (tag.contains("RtedLastPlayer")) lastPlayerTime = tag.getLong("RtedLastPlayer");
+        if (tag.contains("RtedNestX")) {
+            sleepAnchor = new Vec3(tag.getDouble("RtedNestX"), tag.getDouble("RtedNestY"), tag.getDouble("RtedNestZ"));
+            sleepYaw = tag.getFloat("RtedNestYaw");
+        }
+    }
+
+    public void onHurt(DamageSource src) {
+        if (state == DragonData.SLEEP) {
+            if (src.getEntity() instanceof LivingEntity le && validTarget(le)) target = le;
+            setState(DragonData.WAKE);
+        }
+    }
+
+    /** boss-bar warning: from the moment the ultimate is started until it has been poured (not the recovery) */
+    public boolean ultWarning() {
+        if (d.isDeadOrDying() || state == DragonData.DEATH_FALL || state == DragonData.DEATH) return false;
+        return ultPending || state == DragonData.ULT_RISE || state == DragonData.ULT_CHARGE || state == DragonData.ULT_FIRE;
+    }
+
+    public boolean invulnerable() {
+        return state == DragonData.DEATH_FALL || state == DragonData.DEATH || DragonData.ultimate(state) || ultPending;
+    }
+
+    // ----------------------------------------------------------- main tick
+    public void serverTick() {
+        EnderDragonAccessor acc = (EnderDragonAccessor) d;
+        // fight hookup + boss bar, exactly like vanilla aiStep (before init, so init knows the fight)
+        if (acc.eygarsDragon$getFight() == null && d.level() instanceof ServerLevel sl) {
+            EndDragonFight f = sl.getDragonFight();
+            if (f != null && d.getUUID().equals(f.getDragonUUID())) acc.eygarsDragon$setFight(f);
+        }
+        if (!initialised) init();
+        if (acc.eygarsDragon$getFight() != null) acc.eygarsDragon$getFight().updateDragon(d);
+        if (d.isDeadOrDying()) {
+            updateParts();
+            return;
+        }
+        acc.eygarsDragon$checkCrystals();   // end crystals keep healing the dragon
+
+        // vanilla routes a lethal hit into the DYING phase (health is kept at 1).
+        // If the ultimate was never used, the killing blow is refused: it is used now instead.
+        boolean dying = d.getPhaseManager().getCurrentPhase().getPhase() == EnderDragonPhase.DYING;
+        if (dying && !ultUsed && ultAllowed() && state != DragonData.DEATH_FALL && state != DragonData.DEATH) {
+            d.getPhaseManager().setPhase(EnderDragonPhase.HOLDING_PATTERN);
+            d.setHealth(Math.max(1f, d.getHealth()));
+            startUltimate();
+            dying = false;
+        }
+        if (!ultUsed && ultAllowed() && !DragonData.ultimate(state) && !ultPending && state != DragonData.SLEEP && state != DragonData.WAKE
+                && d.getHealth() <= d.getMaxHealth() * DragonConfig.d(DragonConfig.ULT_HEALTH, 0.3) && action != DragonData.GRAB && action != DragonData.PIN) {
+            startUltimate();
+        }
+        if (dying && state != DragonData.DEATH_FALL && state != DragonData.DEATH) {
+            setAction(DragonData.NONE);
+            vy = 0;
+            if (isGrounded()) {
+                setState(DragonData.DEATH);
+                d.setHealth(0.0f);     // vanilla tickDeath takes over: rays, XP, exit portal, egg
+            } else {
+                setState(DragonData.DEATH_FALL);
+            }
+        }
+
+        boolean anyone = false;
+        for (ServerPlayer p : level().players()) if (validTarget(p) && p.distanceToSqr(d) < 250 * 250) { anyone = true; break; }
+        if (anyone) { lastPlayerTime = d.level().getGameTime(); aloneTicks = 0; returningHome = false; } else aloneTicks++;
+        // everyone is gone (dead / left the End): it flies back to its nest and goes to sleep
+        if (aloneTicks > 400 && !returningHome && !DragonData.ultimate(state) && state != DragonData.SLEEP && state != DragonData.WAKE
+                && state != DragonData.DEATH && state != DragonData.DEATH_FALL) {
+            goHome();
+        }
+        if (target != null && !validTarget(target)) target = null;
+        if (target == null && state != DragonData.SLEEP) target = findTarget(150);
+        d.getEntityData().set(DragonData.TARGET, target == null ? -1 : target.getId());
+        d.getEntityData().set(DragonData.HELD, action == DragonData.GRAB && held != null ? held.getId() : -1);
+        if (target == null) noTargetTicks++; else noTargetTicks = 0;
+
+        stateTicks++;
+        if (action != DragonData.NONE) actionTicks++;
+        switch (state) {
+            case DragonData.SLEEP -> tickSleep();
+            case DragonData.WAKE -> tickWake();
+            case DragonData.ROAR -> tickRoar();
+            case DragonData.TAKEOFF -> tickTakeoff();
+            case DragonData.FLY, DragonData.GLIDE -> tickFly();
+            case DragonData.HOVER -> tickHover();
+            case DragonData.LAND -> tickLand();
+            case DragonData.GROUND, DragonData.WALK -> tickGround();
+            case DragonData.DEATH_FALL -> tickDeathFall();
+            case DragonData.DEATH -> { if (d.getHealth() > 0) d.setHealth(0.0f); }
+            case DragonData.ULT_RISE -> tickUltRise();
+            case DragonData.ULT_CHARGE -> tickUltCharge();
+            case DragonData.ULT_FIRE -> tickUltFire();
+            case DragonData.ULT_END -> {
+                if (stateTicks == 1) linkCrystals(false);
+                hoverAt(ultPoint, 0.3);
+                if (stateTicks >= T_ULT_END) { attackTimer = 40; setState(DragonData.FLY); }
+            }
+            default -> setState(DragonData.FLY);
+        }
+        tickAction();
+        if (DragonData.onGround(state) || state == DragonData.LAND) pushOutEntities();
+        d.yBodyRot = d.getYRot();
+        d.yHeadRot = d.getYRot();
+        updateParts();
+    }
+
+    private boolean isGrounded() {
+        double g = groundAt(d.level(), d.getX(), d.getZ(), d.getY() + 2);
+        return !Double.isNaN(g) && d.getY() - g < 1.0;
+    }
+
+    // ---------------------------------------------------------------- SLEEP
+    private void tickSleep() {
+        if (sleepAnchor == null) placeSleeping();
+        d.setPos(sleepAnchor);
+        d.setYRot(sleepYaw);
+        double r = DragonConfig.d(DragonConfig.WAKE_RADIUS, 45.0);
+        for (ServerPlayer p : level().players()) {
+            if (!validTarget(p)) continue;
+            double dx = p.getX() - d.getX(), dz = p.getZ() - d.getZ();
+            if (dx * dx + dz * dz < r * r && Math.abs(p.getY() - d.getY()) < 48) {
+                target = p;
+                setState(DragonData.WAKE);
+                break;
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- WAKE
+    private void tickWake() {
+        if (stateTicks == 122) sound(SoundEvents.ENDER_DRAGON_GROWL, 5f, 0.55f);     // the low growl of the threat stance
+        if (stateTicks >= 96 && target != null) turnTowards(target.position(), 1.6f);       // turns to face the intruder slowly, as it settles
+        if (stateTicks >= T_WAKE) setState(DragonData.ROAR);
+    }
+
+    private void turnTowards(Vec3 p, float rate) {
+        float want = yawTo(d.position(), p);
+        d.setYRot(Mth.approachDegrees(d.getYRot(), want, rate));
+    }
+
+    // ----------------------------------------------------------------- ROAR
+    private void tickRoar() {
+        if (target != null) turnTowards(target.position(), 2.0f);
+        if (stateTicks == 13) {
+            sound(SoundEvents.ENDER_DRAGON_GROWL, 8f, 0.75f);
+            sound(SoundEvents.ENDER_DRAGON_AMBIENT, 6f, 0.5f);
+        }
+        if (stateTicks >= T_ROAR) setState(DragonData.TAKEOFF);
+    }
+
+    // -------------------------------------------------------------- TAKEOFF
+    private static double strokePulse(int t, int from, int to) {
+        if (t <= from || t >= to) return 0;
+        double u = (t - from) / (double) (to - from);
+        return Math.pow(Math.sin(Math.PI * u), 2);
+    }
+
+    private void tickTakeoff() {
+        if (stateTicks == TAKEOFF_SLAM) {
+            sound(SoundEvents.ENDER_DRAGON_FLAP, 8f, 0.6f);
+            sound(SoundEvents.GENERIC_EXPLODE.value(), 2.0f, 0.55f);
+            // the wing slam blasts nearby entities away
+            for (LivingEntity le : level().getEntitiesOfClass(LivingEntity.class, d.getBoundingBox().inflate(12 * sf()), e -> !(e instanceof EnderDragon))) {
+                Vec3 push = le.position().subtract(d.position()).multiply(1, 0, 1).normalize().scale(1.4).add(0, 0.5, 0);
+                le.push(push.x, push.y, push.z);
+                le.hurtMarked = true;
+            }
+        }
+        if (stateTicks == TAKEOFF_SLAM && level() instanceof ServerLevel sl) {
+            // the down-stroke blows a low ring of End-stone dust out from under the wings
+            sl.sendParticles(new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK, net.minecraft.world.level.block.Blocks.END_STONE.defaultBlockState()),
+                    d.getX(), d.getY() + 0.4, d.getZ(), 70, 5.0 * sf(), 0.3, 5.0 * sf(), 0.35);
+            sl.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, d.getX(), d.getY() + 0.5, d.getZ(), 24, 4.0 * sf(), 0.2, 4.0 * sf(), 0.12);
+        }
+        if (stateTicks >= TAKEOFF_LIFT) {
+            // it only rises when the wings push: a surge on each of the two down-strokes of the
+            // take-off animation (ticks 9-15 and 27-35), almost hanging in between
+            double k = Math.min(1.0, (stateTicks - TAKEOFF_LIFT) / 12.0);
+            double p1 = strokePulse(stateTicks, 12, 21), p2 = strokePulse(stateTicks, 28, 39);
+            Vec3 f = forward(d.getYRot()).scale(0.25 * k);
+            d.move(MoverType.SELF, new Vec3(f.x, (0.30 * k + 0.78 * p1 + 0.66 * p2) * sf() + 0.03, f.z));
+        }
+        if (stateTicks >= T_TAKEOFF) {
+            waypoint = null;
+            attackTimer = (int) (40 / aggression());
+            if (ultPending) { ultPending = false; beginUltRise(); return; }
+            setState(DragonData.FLY);
+        }
+    }
+
+    // ------------------------------------------------------------------ FLY
+    private Vec3 pickWaypoint() {
+        BlockPos o = origin();
+        double ang = d.getRandom().nextDouble() * Math.PI * 2;
+        double rad = (28 + d.getRandom().nextDouble() * 30) * Math.max(1.0, sf());
+        double x = o.getX() + Math.cos(ang) * rad, z = o.getZ() + Math.sin(ang) * rad;
+        if (target != null && d.getRandom().nextFloat() < 0.45f) {
+            x = target.getX() + (d.getRandom().nextDouble() - 0.5) * 40;
+            z = target.getZ() + (d.getRandom().nextDouble() - 0.5) * 40;
+        }
+        double y = Math.max(cruiseFloor(), surfaceY(x, z) + 22) + d.getRandom().nextDouble() * 12;
+        return new Vec3(x, y, z);
+    }
+
+    private Vec3 flyLast;
+    private float flyLastYaw;
+    private int ourIsland = -1;
+
+    private boolean onOurIsland() {
+        if (ourIsland < 0) ourIsland = com.eygarxion.eygarsbosses.enderdragon.world.EndIsland.isOurIsland(d.level()) ? 1 : 0;
+        return ourIsland == 1;
+    }
+
+    /** cruising height: above the tallest obsidian pillar, so the dragon never has to dodge them */
+    private double cruiseFloorCache = Double.NaN;
+
+    private double cruiseFloor() {
+        // our own island keeps the spires out of the flight zone: no minimum height there
+        if (onOurIsland()) return -1.0e9;
+        if (Double.isNaN(cruiseFloorCache) || d.tickCount % 1200 == 0) {
+            BlockPos o = origin();
+            double top = o.getY() + 60;
+            for (int x = -72; x <= 72; x += 3)
+                for (int z = -72; z <= 72; z += 3)
+                    top = Math.max(top, surfaceY(o.getX() + x, o.getZ() + z));
+            cruiseFloorCache = top + 10;
+        }
+        return cruiseFloorCache;
+    }
+
+    /** move straight at a point (no turning circle, so it can never orbit it); the body turns
+     *  to face the way it goes. Keeps cruise height until close, so it doesn't descend into pillars. */
+    private double glideTo(Vec3 dest, double speed, double descendRadius) {
+        Vec3 pos = d.position();
+        double hd = Math.sqrt(Math.pow(dest.x - pos.x, 2) + Math.pow(dest.z - pos.z, 2));
+        double wantY = hd > descendRadius ? Math.max(dest.y, cruiseFloor()) : dest.y;
+        Vec3 to = new Vec3(dest.x - pos.x, wantY - pos.y, dest.z - pos.z);
+        double len = to.length();
+        if (len > 1e-3) {
+            Vec3 step = to.scale(Math.min(speed, len) / len);
+            d.move(MoverType.SELF, new Vec3(step.x, Mth.clamp(step.y, -1.1, 0.8), step.z));
+            if (hd > 1.5) d.setYRot(Mth.approachDegrees(d.getYRot(), yawTo(pos, dest), 5f));
+        }
+        return Math.sqrt(hd * hd + Math.pow(wantY - pos.y, 2));
+    }
+
+    /** steer + move in flight; returns horizontal distance left to dest (no obstacle logic:
+     *  the cruise height is above every pillar) */
+    private double flyTowards(Vec3 dest, double speed, float turnRate) {
+        Vec3 pos = d.position();
+        d.setYRot(Mth.approachDegrees(d.getYRot(), yawTo(pos, dest), turnRate));
+        Vec3 f = forward(d.getYRot()).scale(speed);
+        double dy = Mth.clamp((dest.y - pos.y) * 0.07, -0.55, 0.6);
+        d.move(MoverType.SELF, new Vec3(f.x, dy, f.z));
+        return Math.sqrt(Math.pow(dest.x - pos.x, 2) + Math.pow(dest.z - pos.z, 2));
+    }
+
+    /** a waypoint inside the turning circle can never be reached - it would orbit it forever */
+    private boolean waypointUnreachable(double speed, float turnRate) {
+        if (waypoint == null) return true;
+        double radius = speed / Math.toRadians(turnRate);
+        double h = Math.sqrt(Math.pow(waypoint.x - d.getX(), 2) + Math.pow(waypoint.z - d.getZ(), 2));
+        float diff = Math.abs(Mth.wrapDegrees(yawTo(d.position(), waypoint) - d.getYRot()));
+        return h < radius * 1.1 && diff > 60;
+    }
+
+    private void tickFly() {
+        double aggro = aggression();
+        double speed = DragonConfig.d(DragonConfig.FLY_SPEED, 0.75) * (1 + 0.25 * (aggro - 1)) * Math.max(1.0, sf());
+        if (groundCooldown > 0) groundCooldown--;
+
+        // landing approach: fly above the chosen spot, then the LAND animation brings it down
+        if (approachLanding && landingSpot != null) {
+            if (returningHome) target = null;
+            // straight approach to just above the spot, then the LAND animation drops it down
+            Vec3 above = landingSpot.add(0, 14 * sf(), 0);
+            double dist = glideTo(above, speed * 1.0, 30 * sf());
+            if (state != DragonData.FLY) setState(DragonData.FLY);      // beating the wings, not frozen in a glide
+            approachTicks++;
+            if (dist < 2.0 || approachTicks > 300) {
+                approachLanding = false;
+                approachTicks = 0;
+                if (dist >= 2.0) landingSpot = new Vec3(d.getX(), surfaceY(d.getX(), d.getZ()), d.getZ());
+                landStartY = d.getY();
+                setState(DragonData.LAND);
+            }
+            return;
+        }
+        if (strafePhase > 0) { tickStrafe(speed); return; }
+        if (action == DragonData.FIREBALL && target != null) {
+            turnTowards(target.position(), 4f);
+            Vec3 f = forward(d.getYRot()).scale(speed * 0.55);
+            d.move(MoverType.SELF, new Vec3(f.x, Mth.clamp((target.getY() + 24 - d.getY()) * 0.03, -0.3, 0.3), f.z));
+            return;
+        }
+        // spit the remaining fireballs of the volley one by one
+        if (spitsLeft > 0 && action == DragonData.NONE && target != null) {
+            if (--spitDelay <= 0) {
+                spitsLeft--;
+                if (state == DragonData.GLIDE) setState(DragonData.FLY);
+                setAction(DragonData.FIREBALL);
+            } else {
+                turnTowards(target.position(), 3f);
+                Vec3 f = forward(d.getYRot()).scale(speed * 0.7);
+                d.move(MoverType.SELF, f);
+            }
+            return;
+        }
+        waypointTicks++;
+        if (waypoint == null || d.position().distanceTo(waypoint) < 16 || waypointTicks > 200 || waypointUnreachable(speed, 2.6f)) {
+            waypoint = pickWaypoint();
+            waypointTicks = 0;
+        }
+        flyTowards(waypoint, speed, 2.6f);
+
+        // gliding depends on how it REALLY moves: only with enough speed, level or descending,
+        // not in a tight turn - otherwise the wings keep beating
+        Vec3 vel = d.position().subtract(flyLast == null ? d.position() : flyLast);
+        float yawRate = Math.abs(Mth.wrapDegrees(d.getYRot() - flyLastYaw));
+        flyLast = d.position(); flyLastYaw = d.getYRot();
+        double hs = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+        boolean canGlide = hs > speed * 0.8 && vel.y < 0.05 && vel.y > -0.9 && yawRate < 1.6f && action == DragonData.NONE;
+        boolean keepGlide = hs > speed * 0.55 && vel.y < 0.14 && yawRate < 2.4f && action == DragonData.NONE;
+        if (state == DragonData.FLY) {
+            if (--glideTimer <= 0) {
+                if (canGlide) { setState(DragonData.GLIDE); glideTimer = 40 + d.getRandom().nextInt(35); }
+                else glideTimer = 15;
+            }
+        } else if (state == DragonData.GLIDE) {
+            if (!keepGlide || --glideTimer <= 0) { setState(DragonData.FLY); glideTimer = 90 + d.getRandom().nextInt(80); }
+        }
+
+        if (target == null || action != DragonData.NONE) return;
+        if (--attackTimer > 0) return;
+        attackTimer = (int) (DragonConfig.i(DragonConfig.ATTACK_COOLDOWN, 70) / aggro) + d.getRandom().nextInt(30);
+        double dist = d.position().distanceTo(target.position());
+        double wFire = (dist > 10 && dist < 85) ? 3.0 : 0;
+        double wBreath = dist < 75 ? 2.0 : 0;
+        double wStrafe = 1.6;
+        double wLand = (groundCooldown <= 0 && target.onGround()) ? 6.0 : 0;
+        double sum = wFire + wBreath + wStrafe + wLand;
+        if (sum <= 0) return;
+        double r = d.getRandom().nextDouble() * sum;
+        if (r < wFire) {
+            if (state == DragonData.GLIDE) setState(DragonData.FLY);
+            spitsLeft = DragonConfig.i(DragonConfig.FIREBALL_SPITS, 3) - 1 + (d.getHealth() < d.getMaxHealth() * 0.5f ? 1 : 0);
+            spitDelay = 8;
+            setAction(DragonData.FIREBALL);
+        } else if (r < wFire + wBreath) {
+            hoverPoint = null;
+            setState(DragonData.HOVER);
+        } else if (r < wFire + wBreath + wStrafe) {
+            planStrafe();
+        } else {
+            chooseLandingSpot();
+        }
+    }
+
+    // ------------------------------------------------------- STRAFING RUN
+    /** a straight line right across the main island, through (near) the target */
+    private void planStrafe() {
+        BlockPos o = origin();
+        Vec3 c = new Vec3(o.getX() + 0.5, 0, o.getZ() + 0.5);
+        if (target != null) c = c.add(target.position().subtract(c).multiply(1, 0, 1).scale(0.6));
+        double base = target != null ? Math.atan2(target.getZ() - d.getZ(), target.getX() - d.getX()) : d.getRandom().nextDouble() * Math.PI * 2;
+        double half = 42 * Math.max(1.0, sf());
+        double ground = surfaceY(c.x, c.z);
+        // pick a line that does not cross a pillar (no dodging needed during the run)
+        for (int i = 0; i < 16; i++) {
+            double ang = base + (i == 0 ? 0 : (d.getRandom().nextDouble() - 0.5) * Math.PI * 2);
+            Vec3 dir = new Vec3(Math.cos(ang), 0, Math.sin(ang));
+            Vec3 a = c.subtract(dir.scale(half)), b = c.add(dir.scale(half));
+            boolean clear = true;
+            for (double t = -0.3; t <= 1.0 && clear; t += 0.03) {
+                Vec3 p = a.add(b.subtract(a).scale(t));
+                for (double side = -4; side <= 4; side += 4) {
+                    double h = surfaceY(p.x - dir.z * side, p.z + dir.x * side);
+                    if (h > ground + 6) { clear = false; break; }
+                }
+            }
+            if (clear) {
+                strafeA = a;
+                strafeB = b;
+                strafePhase = 1;
+                return;
+            }
+        }
+        // no clear line this time: spit fireballs instead
+        spitsLeft = 2;
+        spitDelay = 8;
+        setAction(DragonData.FIREBALL);
+    }
+
+    private double strafeHeight(Vec3 p) {
+        return Math.max(surfaceY(p.x, p.z), origin().getY() + 60) + 15 * sf();
+    }
+
+    private void tickStrafe(double speed) {
+        if (strafePhase == 1) {
+            // swing round to the start of the line, a bit before it, so the run is straight
+            Vec3 dir = strafeB.subtract(strafeA).normalize();
+            Vec3 pre = strafeA.subtract(dir.scale(22 * sf()));
+            Vec3 dest = new Vec3(pre.x, strafeHeight(pre) + 6, pre.z);
+            double h = glideTo(dest, speed * 1.05, 30 * sf());
+            if (h < 3) strafePhase = 2;
+            if (stateTicks > 400) strafePhase = 0;
+            return;
+        }
+        // phase 2: dead straight, low, fast, breathing on the ground ahead
+        Vec3 dir = strafeB.subtract(strafeA).multiply(1, 0, 1).normalize();
+        float want = (float) (Mth.atan2(-dir.x, dir.z) * Mth.RAD_TO_DEG);
+        d.setYRot(Mth.approachDegrees(d.getYRot(), want, 4f));
+        if (state != DragonData.FLY) setState(DragonData.FLY);       // the wings keep beating through the whole run
+        double h = strafeHeight(d.position());
+        Vec3 f = forward(d.getYRot()).scale(speed * 1.1);
+        d.move(MoverType.SELF, new Vec3(f.x, Mth.clamp((h - d.getY()) * 0.1, -0.5, 0.5), f.z));
+        Vec3 along = d.position().subtract(strafeA).multiply(1, 0, 1);
+        double prog = along.dot(dir) / strafeB.subtract(strafeA).multiply(1, 0, 1).length();
+        if (action == DragonData.NONE && prog > -0.08) setAction(DragonData.STRAFE_START);
+        if (prog > 1.0 || stateTicks > 900) {
+            strafePhase = 0;
+            setAction(DragonData.BREATH_END);
+            setState(DragonData.FLY);
+            waypoint = null;
+        }
+    }
+
+    /** the strafing breath: aimed down and ahead, sets a line of fire on the ground */
+    private void tickStrafeFire() {
+        Vec3 m = mouth();
+        Vec3 aim = forward(d.getYRot()).scale(0.55).add(0, -1, 0).normalize();
+        breathAim = aim;
+        Jet j = castJet(m, aim, 40 * Math.max(1, sf()));
+        if (j == null) return;
+        if (actionTicks % 5 == 0) jetDamage(j, (float) DragonConfig.d(DragonConfig.STRAFE_DAMAGE, 7.0), JET_R0, JET_R1 * Math.max(1, sf()), false);
+        if (j.fireAt != null) scorch(j.fireAt, 3, 2, false);
+        if (actionTicks % 12 == 0) sound(SoundEvents.ENDER_DRAGON_SHOOT, 3f, 0.45f);
+    }
+
+    private void goHome() {
+        returningHome = true;
+        setAction(DragonData.NONE);
+        strafePhase = 0;
+        spitsLeft = 0;
+        if (sleepAnchor == null) findSleepSpot();
+        if (DragonData.onGround(state) || state == DragonData.LAND) {
+            setState(DragonData.TAKEOFF);
+        }
+        landingSpot = sleepAnchor;
+        approachLanding = true;
+        approachTicks = 0;
+    }
+
+    private void chooseLandingSpot() {
+        Vec3 t = target.position();
+        Vec3 away = d.position().subtract(t).multiply(1, 0, 1);
+        if (away.lengthSqr() < 1) away = new Vec3(1, 0, 0);
+        away = away.normalize();
+        for (int tries = 0; tries < 8; tries++) {
+            Vec3 c = t.add(away.yRot((float) ((d.getRandom().nextDouble() - 0.5) * 1.6)).scale((12 + tries) * sf()));
+            double gy = surfaceY(c.x, c.z);
+            // need reasonably flat ground for the whole body
+            double g1 = surfaceY(c.x + 5 * sf(), c.z), g2 = surfaceY(c.x - 5 * sf(), c.z), g3 = surfaceY(c.x, c.z + 5 * sf()), g4 = surfaceY(c.x, c.z - 5 * sf());
+            double spread = Math.max(Math.max(g1, g2), Math.max(g3, g4)) - Math.min(Math.min(g1, g2), Math.min(g3, g4));
+            BlockPos o = origin();
+            boolean nearNest = Math.pow(c.x - o.getX(), 2) + Math.pow(c.z - o.getZ(), 2) < Math.pow(16 * sf(), 2);
+            if (gy > d.level().getMinBuildHeight() + 2 && spread < 3.5 && !nearNest) {
+                landingSpot = new Vec3(c.x, gy, c.z);
+                approachLanding = true;
+                approachTicks = 0;
+                return;
+            }
+        }
+        groundCooldown = 200;   // no good spot now
+    }
+
+    // ---------------------------------------------------------------- HOVER
+    private int hoverPhase;
+
+    private void tickHover() {
+        if (stateTicks == 1) hoverPhase = 0;
+        if (target == null) { setAction(DragonData.NONE); setState(DragonData.FLY); return; }
+        if (hoverPoint == null || (hoverPhase == 0 && stateTicks % 20 == 0)) {
+            Vec3 away = d.position().subtract(target.position()).multiply(1, 0, 1);
+            if (away.lengthSqr() < 1) away = forward(d.getYRot()).scale(-1);
+            away = away.normalize();
+            hoverPoint = target.position().add(away.scale(17 * sf())).add(0, 10 * sf(), 0);
+        }
+        Vec3 toP = hoverPoint.subtract(d.position());
+        double dist = toP.length();
+        Vec3 mv = dist > 0.01 ? toP.normalize().scale(Math.min(hoverPhase == 0 ? 0.9 : 0.08, dist * 0.12)) : Vec3.ZERO;
+        d.move(MoverType.SELF, mv.add(0, Math.sin(d.tickCount * 0.3) * 0.03, 0));
+        turnTowards(target.position(), hoverPhase == 0 ? 5f : 1.6f);
+
+        if (hoverPhase == 0 && (dist < 3.5 || stateTicks > 110)) {
+            hoverPhase = 1;
+            setAction(DragonData.BREATH_CHARGE);
+            sound(SoundEvents.ENDER_DRAGON_GROWL, 6f, 0.45f);
+        } else if (hoverPhase == 1 && action == DragonData.NONE) {
+            setState(DragonData.FLY);
+        }
+    }
+
+    // ----------------------------------------------------------------- LAND
+    private double landStartY;
+
+    private void tickLand() {
+        if (landingSpot == null) landingSpot = new Vec3(d.getX(), surfaceY(d.getX(), d.getZ()), d.getZ());
+        double gy = landingSpot.y;
+        if (stateTicks <= T_LAND_CONTACT) {
+            double k = stateTicks / (double) T_LAND_CONTACT;
+            k = k * k * (3 - 2 * k);
+            double y = landStartY + (gy - landStartY) * k;
+            Vec3 f = forward(d.getYRot()).scale(0.25 * (1 - k));
+            d.setPos(d.getX() + f.x, y, d.getZ() + f.z);
+            if (target != null) turnTowards(target.position(), 2f);
+        }
+        if (stateTicks == T_LAND_CONTACT) {
+            d.setPos(d.getX(), gy, d.getZ());
+            sound(SoundEvents.GENERIC_EXPLODE.value(), 2.5f, 0.5f);
+            sound(SoundEvents.ENDER_DRAGON_FLAP, 6f, 0.5f);
+            impactDamage(d.position(), 8 * sf(), (float) DragonConfig.d(DragonConfig.LANDING_DAMAGE, 10.0), 1.2);
+        }
+        if (stateTicks >= T_LAND) {
+            groundTicks = 0;
+            groundAttackTimer = 15;
+            if (returningHome) {
+                returningHome = false;
+                setState(DragonData.SLEEP);
+                placeSleeping();
+                return;
+            }
+            setState(DragonData.GROUND);
+        }
+    }
+
+    // --------------------------------------------------------------- GROUND
+    private void followGround() {
+        // keep the body on the terrain: highest support under the body footprint
+        double s = sf();
+        float yaw = d.getYRot();
+        Vec3 f = forward(yaw), r = new Vec3(-f.z, 0, f.x);
+        double best = -1e9;
+        Vec3 p = d.position();
+        double[][] pts = {{0, 0}, {3.2, 0}, {-3.2, 0}, {0, 2.6}, {0, -2.6}};
+        for (double[] q : pts) {
+            Vec3 w = p.add(f.scale(q[0] * s)).add(r.scale(q[1] * s));
+            double g = groundAt(d.level(), w.x, w.z, p.y + 2.5);
+            if (!Double.isNaN(g)) best = Math.max(best, g);
+        }
+        if (best > -1e8) {
+            double ny = Mth.clamp(best, p.y - 0.6, p.y + 0.45);
+            d.setPos(p.x, ny, p.z);
+        }
+    }
+
+    private boolean blockedAhead(float yaw) {
+        double s = sf();
+        Vec3 f = forward(yaw);
+        Vec3 p = d.position();
+        for (double dist = 4; dist <= 9; dist += 1.5) {
+            for (double side = -2.4; side <= 2.4; side += 2.4) {
+                for (double h = 2.2; h <= 5.5; h += 1.6) {
+                    BlockPos bp = BlockPos.containing(p.x + (f.x * dist - f.z * side) * s, p.y + h * s, p.z + (f.z * dist + f.x * side) * s);
+                    if (!d.level().getBlockState(bp).getCollisionShape(d.level(), bp).isEmpty()) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void tickGround() {
+        followGround();
+        groundTicks++;
+        double aggro = aggression();
+        boolean leave = groundTicks > DragonConfig.i(DragonConfig.GROUND_PHASE_TICKS, 600) / Math.sqrt(aggro)
+                || (target == null && noTargetTicks > 60)
+                || (target != null && target.distanceTo(d) > 55 * Math.max(1, sf()));
+        if (returningHome) return;
+        if (leave && action == DragonData.NONE) {
+            groundCooldown = DragonConfig.i(DragonConfig.GROUND_PHASE_COOLDOWN, 700);
+            setState(DragonData.TAKEOFF);
+            return;
+        }
+        if (target == null) { if (state != DragonData.GROUND) setState(DragonData.GROUND); return; }
+        if (!enraged && d.getHealth() < d.getMaxHealth() * 0.5f && action == DragonData.NONE) {
+            enraged = true;
+            if (state != DragonData.GROUND) setState(DragonData.GROUND);
+            setAction(DragonData.GROUND_ROAR);
+            return;
+        }
+        if (action != DragonData.NONE) return;   // attacks drive themselves
+
+        float diff = Mth.wrapDegrees(yawTo(d.position(), target.position()) - d.getYRot());
+        double s = sf();
+        // target in the dragon's own frame (blocks): fwd = ahead, side = to its right
+        Vec3 fw = forward(d.getYRot()), rt = new Vec3(-fw.z, 0, fw.x);    // model +X (its right) == this, see modelToWorld
+        Vec3 rel = target.position().subtract(d.position()).multiply(1, 0, 1);
+        double fwd = rel.dot(fw) / s, side = rel.dot(rt) / s;
+        double dist = rel.length() / s;
+        if (--groundAttackTimer <= 0) {
+            int cd = (int) (18 / aggro) + d.getRandom().nextInt(12);
+            int a = chooseGroundAttack(fwd, side, dist);
+            boolean tailA = a == DragonData.TAIL_WHIP || a == DragonData.TAIL_SLAM;
+            if (tailA && tailStreak >= 3) a = DragonData.NONE;   // turn round after a few tail blows
+            tailStreak = tailA && a != DragonData.NONE ? tailStreak + 1 : (a != DragonData.NONE ? 0 : tailStreak);
+            if (a != DragonData.NONE) {
+                if (state != DragonData.GROUND) setState(DragonData.GROUND);
+                setAction(a);
+                groundAttackTimer = cd + (a == DragonData.PIN || a == DragonData.TAIL_WHIP || a == DragonData.TAIL_SLAM ? 8 : 0);
+                return;
+            }
+            groundAttackTimer = 3;      // nothing reachable yet: re-check soon while moving
+            if (dist > 24 && Math.abs(diff) < 30 && d.getRandom().nextFloat() < 0.08f) {
+                if (state != DragonData.GROUND) setState(DragonData.GROUND);
+                setAction(DragonData.FIREBALL);
+                groundAttackTimer = cd + 20;
+                return;
+            }
+        }
+        // position itself: target straight ahead, ~7 blocks in front of the body centre
+        boolean behind = (fwd < -2 || (fwd < 2 && Math.abs(side) > 5.5)) && Math.abs(side) < 14 && dist < 22 && tailStreak < 3;
+        if (Math.abs(diff) < 30) tailStreak = 0;
+        boolean needTurn = !behind && Math.abs(diff) > 12;
+        boolean needWalk = !behind && fwd > 8.0 && Math.abs(diff) < 60;
+        if (needTurn || needWalk) {
+            if (state != DragonData.WALK) setState(DragonData.WALK);
+            d.setYRot(Mth.approachDegrees(d.getYRot(), d.getYRot() + diff, needWalk ? 3.5f : 5.0f));
+            if (needWalk && !blockedAhead(d.getYRot())) {
+                double spd = DragonConfig.d(DragonConfig.WALK_SPEED, 0.16) * (1 + 0.2 * (aggro - 1)) * s;
+                Vec3 f = forward(d.getYRot()).scale(spd);
+                d.setPos(d.getX() + f.x, d.getY(), d.getZ() + f.z);
+            }
+        } else if (state != DragonData.GROUND) {
+            setState(DragonData.GROUND);
+        }
+    }
+
+    /** picks only an attack whose striking part really passes where the target stands.
+     *  Zones (blocks, in the dragon's frame) are measured from the baked animations. */
+    private int chooseGroundAttack(double fwd, double side, double dist) {
+        float r = d.getRandom().nextFloat();
+        // behind / beside the hind quarters: the tail sweeps a wide low arc back there
+        // behind or beside the hind quarters: the tail (wide low sweep, or a slam + shock wave)
+        if (fwd < 2.0 && fwd > -24 && Math.abs(side) < 14 && dist < 24) {
+            if (fwd < -2 || Math.abs(side) > 5.5) {
+                boolean slamReach = Math.hypot(fwd + 13.5, side + 1.5) < 13.0;
+                boolean whipReach = dist < 18 && Math.abs(side) < 12.5;
+                if (slamReach && (!whipReach || r < 0.45f)) return DragonData.TAIL_SLAM;
+                if (whipReach) return DragonData.TAIL_WHIP;
+            }
+        }
+        if (Math.abs(side) > 6) return DragonData.NONE;
+        // the jaws strike the ground 10-12 blocks ahead
+        if (fwd >= 9.0 && fwd <= 13.0 && Math.abs(side) <= 2.6) return DragonData.BITE;
+        // paws: the paw slams down at the side ~5 ahead and rakes low across to the centre ~7.5 ahead
+        if (fwd >= 5.0 && fwd <= 9.8 && Math.abs(side) <= 4.5) {
+            if (fwd >= 5.5 && fwd <= 8.6 && Math.abs(side - 1.3) <= 2.6 && r < 0.3f) return DragonData.PIN;
+            return side >= 0 ? DragonData.CLAW_R : DragonData.CLAW_L;
+        }
+        // close in front / right under the chest: stomp shock wave (radius ~11)
+        if (fwd >= -1.0 && fwd < 5.0 && Math.abs(side) < 5.0) return DragonData.STOMP;
+        return DragonData.NONE;
+    }
+
+    // ------------------------------------------------------------- actions
+    private void tickAction() {
+        if (action == DragonData.NONE) return;
+        int t = actionTicks;
+        switch (action) {
+            case DragonData.FIREBALL -> {
+                if (t == T_FIREBALL_SPAWN) shootFireball();
+                if (t >= T_FIREBALL) { setAction(DragonData.NONE); spitDelay = 6; }
+            }
+            case DragonData.BREATH_CHARGE -> {
+                if (t == 30) sound(SoundEvents.ENDER_DRAGON_GROWL, 4f, 1.4f);
+                {
+                    Vec3 m = mouth();
+                    if (t <= 1) breathAim = clampAim(forward(d.getYRot()).add(0, -0.15, 0).normalize(), 62, -72, 38);
+                    trackBreathAim(m, 3.0);
+                    // show the clients where it is going to fire (the head lines up on this), no damage yet
+                    Vec3 end = m.add(breathAim.scale(DragonConfig.d(DragonConfig.BREATH_RANGE, 26.0) * Math.max(1, sf())));
+                    BlockHitResult bh = d.level().clip(new ClipContext(m, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d));
+                    Vec3 to = bh.getType() == HitResult.Type.BLOCK ? bh.getLocation() : end;
+                    d.getEntityData().set(DragonData.JET, new org.joml.Vector3f((float) to.x, (float) to.y, (float) to.z));
+                }
+                if (t >= T_CHARGE) {
+                    breathTicksLeft = DragonConfig.i(DragonConfig.BREATH_TICKS, 90);
+                    setAction(DragonData.BREATH_FIRE);
+                }
+            }
+            case DragonData.BREATH_FIRE -> {
+                tickBreath();
+                if (--breathTicksLeft <= 0) setAction(DragonData.BREATH_END);
+            }
+            case DragonData.BREATH_END -> { if (t >= T_BREATH_END) setAction(DragonData.NONE); }
+            case DragonData.STRAFE_START -> { if (t >= T_STRAFE_START) setAction(DragonData.STRAFE_FIRE); }
+            case DragonData.STRAFE_FIRE -> {
+                tickStrafeFire();
+                if (strafePhase == 0) setAction(DragonData.BREATH_END);
+            }
+            case DragonData.CLAW_R, DragonData.CLAW_L -> {
+                if (t == T_CLAW_A - 1) sound(SoundEvents.PLAYER_ATTACK_SWEEP, 4f, 0.45f);
+                boolean right = action == DragonData.CLAW_R;
+                if (t >= T_CLAW_A && t <= T_CLAW_B)
+                    sweepHit(right ? DragonPoses.TRACK_CLAW_R : DragonPoses.TRACK_CLAW_L, t, 2.3, (float) DragonConfig.d(DragonConfig.CLAW_DAMAGE, 23.0),
+                            forward(d.getYRot() + (right ? -90 : 90)).scale(1.3).add(forward(d.getYRot()).scale(0.7)).add(0, 0.45, 0));
+                if (t >= T_CLAW) setAction(DragonData.NONE);
+            }
+            case DragonData.BITE -> {
+                if (t == T_BITE_A - 2) sound(SoundEvents.EVOKER_FANGS_ATTACK, 3f, 0.4f);
+                if (t >= T_BITE_A && t <= T_BITE_B) {
+                    LivingEntity v = sweepHit(DragonPoses.TRACK_BITE, t, 2.3, (float) DragonConfig.d(DragonConfig.BITE_DAMAGE, 27.0), Vec3.ZERO);
+                    if (v != null && v.isAlive() && v.getBbHeight() < 3.5 * sf() && !(v instanceof EnderDragon) && d.getRandom().nextFloat() < 0.2f) {
+                        held = v;
+                        setAction(DragonData.GRAB);
+                        held = v;
+                        sound(SoundEvents.PLAYER_ATTACK_CRIT, 3f, 0.5f);
+                        return;
+                    }
+                }
+                if (t >= T_BITE) setAction(DragonData.NONE);
+            }
+            case DragonData.GRAB -> tickGrab(t);
+            case DragonData.PIN -> tickPin(t);
+            case DragonData.STOMP -> {
+                if (t == T_STOMP_HIT) {
+                    sound(SoundEvents.GENERIC_EXPLODE.value(), 3.0f, 0.45f);
+                    Vec3 foot = track(DragonPoses.TRACK_STOMP, t);
+                    impactDamage(new Vec3(foot.x, d.getY(), foot.z), DragonConfig.d(DragonConfig.STOMP_RADIUS, 11.0) * sf(), (float) DragonConfig.d(DragonConfig.STOMP_DAMAGE, 20.0),
+                            DragonConfig.d(DragonConfig.STOMP_KNOCKBACK, 2.2));
+                }
+                if (t >= T_STOMP) setAction(DragonData.NONE);
+            }
+            case DragonData.TAIL_WHIP -> {
+                if (t == T_TAIL_A - 2) sound(SoundEvents.PLAYER_ATTACK_SWEEP, 4f, 0.35f);
+                if (t >= T_TAIL_A && t <= T_TAIL_B) tailHit(t);
+                if (t >= T_TAIL) setAction(DragonData.NONE);
+            }
+            case DragonData.TAIL_SLAM -> {
+                if (t == 6) sound(SoundEvents.ENDER_DRAGON_GROWL, 4f, 0.9f);
+                if (t == T_SLAM_HIT) {
+                    Vec3 tail = track(DragonPoses.TRACK_SLAM, t);
+                    Vec3 c = new Vec3(tail.x, d.getY(), tail.z);
+                    sound(SoundEvents.GENERIC_EXPLODE.value(), 4f, 0.4f);
+                    sound(SoundEvents.ANVIL_LAND, 2f, 0.3f);
+                    impactDamage(c, DragonConfig.d(DragonConfig.STOMP_RADIUS, 11.0) * 1.15 * sf(), (float) DragonConfig.d(DragonConfig.TAIL_DAMAGE, 20.0),
+                            DragonConfig.d(DragonConfig.STOMP_KNOCKBACK, 2.2) * 1.2);
+                }
+                if (t >= T_SLAM) setAction(DragonData.NONE);
+            }
+            case DragonData.GROUND_ROAR -> {
+                if (t == 13) { sound(SoundEvents.ENDER_DRAGON_GROWL, 8f, 0.7f); }
+                if (t >= T_GROUND_ROAR) setAction(DragonData.NONE);
+            }
+            default -> setAction(DragonData.NONE);
+        }
+    }
+
+    // --------------------------------------------------- tracked hit tests
+    /** world position of a baked attack track at tick t */
+    private Vec3 track(float[][] tr, int t) {
+        return modelToWorld(d, tr[Mth.clamp(t, 0, tr.length - 1)], d.getYRot());
+    }
+
+    /** shortest distance between segment a-b and a box (sampled along the segment) */
+    private static double segBoxDist(Vec3 a, Vec3 b, AABB bb) {
+        double best = 1e9;
+        for (int i = 0; i <= 8; i++) {
+            Vec3 p = a.lerp(b, i / 8.0);
+            double dx = Math.max(0, Math.max(bb.minX - p.x, p.x - bb.maxX));
+            double dy = Math.max(0, Math.max(bb.minY - p.y, p.y - bb.maxY));
+            double dz = Math.max(0, Math.max(bb.minZ - p.z, p.z - bb.maxZ));
+            best = Math.min(best, Math.sqrt(dx * dx + dy * dy + dz * dz));
+        }
+        return best;
+    }
+
+    /** the striking part swept from tick t-1 to t: everything it really touched is hit once per action */
+    private LivingEntity sweepHit(float[][] tr, int t, double radiusBlocks, float dmg, Vec3 push) {
+        Vec3 a = track(tr, t - 1), b = track(tr, t);
+        double r = radiusBlocks * sf();
+        AABB box = new AABB(a, b).inflate(r + 2);
+        LivingEntity first = null;
+        for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, box, e -> !(e instanceof EnderDragon) && e.isAlive())) {
+            if (hitThisAction.contains(le.getId())) continue;
+            if (segBoxDist(a, b, le.getBoundingBox()) > r) continue;
+            hitThisAction.add(le.getId());
+            le.invulnerableTime = 0;     // a big blow always lands in full (not reduced by a fire tick just before)
+            le.hurt(d.damageSources().mobAttack(d), dmg);
+            if (push.lengthSqr() > 0) { le.push(push.x, push.y, push.z); le.hurtMarked = true; }
+            if (first == null) first = le;
+        }
+        return first;
+    }
+
+    /** move a held victim to a point without fighting the client (players are teleported) */
+    private void holdAt(LivingEntity v, Vec3 p) {
+        if (v instanceof ServerPlayer sp) {
+            sp.connection.teleport(p.x, p.y, p.z, sp.getYRot(), sp.getXRot());
+        } else {
+            v.setPos(p.x, p.y, p.z);
+        }
+        v.setDeltaMovement(Vec3.ZERO);
+        v.fallDistance = 0;
+    }
+
+    private void tickGrab(int t) {
+        if (held == null || !held.isAlive() || held.level() != d.level()) { held = null; if (t > 4) { setAction(DragonData.NONE); } }
+        if (held != null) {
+            Vec3 m = track(DragonPoses.TRACK_GRAB, t);
+            Vec3 prev = track(DragonPoses.TRACK_GRAB, t - 1);
+            if (t < T_GRAB_THROW) {
+                // locked in the jaws: no escape (teleported every tick, can't move or jump)
+                // players keep themselves in the jaws on their own client (exactly in step with the
+                // head animation they see); everything else is carried by the server
+                if (held instanceof ServerPlayer) { held.fallDistance = 0; if (t <= 2) holdAt(held, m.subtract(0, held.getBbHeight() * 0.5, 0)); }
+                else holdAt(held, m.subtract(0, held.getBbHeight() * 0.5, 0));
+                held.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 5, 9, false, false));
+                held.addEffect(new MobEffectInstance(MobEffects.JUMP, 5, 128, false, false));
+                if (t % 13 == 6) {
+                    held.invulnerableTime = 0;
+                    held.hurt(d.damageSources().mobAttack(d), (float) DragonConfig.d(DragonConfig.GRAB_DAMAGE, 12.5));
+                    sound(SoundEvents.PLAYER_HURT_SWEET_BERRY_BUSH, 2f, 0.5f);
+                }
+                heldVel = m.subtract(prev);
+            } else if (t == T_GRAB_THROW) {
+                // flung away in a random direction (never back under the dragon)
+                double ang = Math.toRadians(d.getYRot() + 180 + (d.getRandom().nextDouble() - 0.5) * 260);
+                Vec3 dir = new Vec3(-Math.sin(ang), 0, Math.cos(ang)).scale(DragonConfig.d(DragonConfig.THROW_STRENGTH, 2.6));
+                if (dir.dot(forward(d.getYRot())) < 0) dir = dir.scale(-1);
+                d.getEntityData().set(DragonData.HELD, -1);
+                held.setDeltaMovement(dir.x, 0.95, dir.z);
+                held.hurtMarked = true;
+                sound(SoundEvents.ENDER_DRAGON_GROWL, 5f, 0.9f);
+                held = null;
+            }
+        }
+        if (t >= T_GRAB) setAction(DragonData.NONE);
+    }
+
+    private void tickPin(int t) {
+        if (t == T_PIN_HIT) {
+            Vec3 paw = track(DragonPoses.TRACK_PIN, t);
+            sound(SoundEvents.GENERIC_EXPLODE.value(), 2.2f, 0.6f);
+            double r = 2.6 * sf();
+            LivingEntity best = null;
+            double bd = 1e9;
+            for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, new AABB(paw, paw).inflate(r + 1, 4, r + 1), e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                double dd = le.position().subtract(paw).multiply(1, 0, 1).length();
+                if (dd < r && Math.abs(le.getY() - d.getY()) < 3 && dd < bd) { bd = dd; best = le; }
+            }
+            if (best != null) {
+                held = best;
+                best.hurt(d.damageSources().mobAttack(d), (float) DragonConfig.d(DragonConfig.PIN_DAMAGE, 8.0) * 2f);
+            }
+            impactDamage(new Vec3(paw.x, d.getY(), paw.z), 5 * sf(), 3f, 0.8);
+        }
+        if (held != null && t > T_PIN_HIT && t < T_PIN_RELEASE) {
+            if (!held.isAlive()) { held = null; }
+            else {
+                Vec3 paw = track(DragonPoses.TRACK_PIN, t);
+                holdAt(held, new Vec3(paw.x, d.getY(), paw.z));
+                held.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 5, false, false));
+                if (t % 10 == 6) {
+                    held.invulnerableTime = 0;
+                    held.hurt(d.damageSources().mobAttack(d), (float) DragonConfig.d(DragonConfig.PIN_DAMAGE, 8.0));
+                }
+            }
+        }
+        if (t == T_PIN_RELEASE && held != null) {
+            Vec3 out = held.position().subtract(d.position()).multiply(1, 0, 1).normalize().scale(0.8);
+            held.setDeltaMovement(out.x, 0.3, out.z);
+            held.hurtMarked = true;
+            held = null;
+        }
+        if (t >= T_PIN) setAction(DragonData.NONE);
+    }
+
+    /** ground states: nothing may stand inside / under the body - it is shoved out to the side */
+    private void pushOutEntities() {
+        double s = DragonConfig.scale() / 16.0;
+        float yaw = d.getYRot();
+        Vec3 f = forward(yaw), r = new Vec3(-f.z, 0, f.x);
+        // only the torso itself pushes (legs/neck/tail don't): you can walk right up to it and hit it
+        double halfW = 20 * s, front = 30 * s, back = 36 * s;
+        AABB box = d.getBoundingBox().inflate(Math.max(front, back) + 2, 6 * sf(), Math.max(front, back) + 2);
+        for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, box, e -> !(e instanceof EnderDragon) && e.isAlive())) {
+            if (le == held) continue;
+            if (le.getY() > d.getY() + 70 * s) continue;            // standing on top of it is allowed
+            Vec3 v = le.position().subtract(d.position());
+            double lf = v.dot(f), lr = v.dot(r);
+            double w = halfW + le.getBbWidth() * 0.5;
+            if (lf > front || lf < -back || Math.abs(lr) > w) continue;
+            double sideOut = (lr >= 0 ? 1 : -1) * (w + 0.15) - lr;
+            Vec3 out = r.scale(sideOut);
+            if (le instanceof Player) {
+                Vec3 pv = r.scale(Math.signum(sideOut) * 0.35);
+                le.setDeltaMovement(pv.x, Math.max(0.1, le.getDeltaMovement().y), pv.z);
+                le.hurtMarked = true;
+            } else {
+                le.setPos(le.getX() + out.x, le.getY(), le.getZ() + out.z);
+            }
+        }
+    }
+
+    /** approximate mouth position for the current pose (from the baked rig) */
+    public Vec3 mouth() {
+        float[][] tbl = poseTable();
+        return modelToWorld(d, tbl[8], d.getYRot());
+    }
+
+    private float[][] poseTable() {
+        return switch (state) {
+            case DragonData.SLEEP, DragonData.DEATH -> DragonPoses.SLEEP;
+            case DragonData.WAKE -> stateTicks < 60 ? DragonPoses.SLEEP : DragonPoses.GROUND;
+            case DragonData.FLY -> (action == DragonData.STRAFE_FIRE || action == DragonData.STRAFE_START) ? DragonPoses.STRAFE : DragonPoses.FLY;
+            case DragonData.TAKEOFF, DragonData.DEATH_FALL -> DragonPoses.FLY;
+            case DragonData.GLIDE -> (action == DragonData.STRAFE_FIRE || action == DragonData.STRAFE_START) ? DragonPoses.STRAFE : DragonPoses.GLIDE;
+            case DragonData.HOVER, DragonData.ULT_END -> DragonPoses.HOVER;
+            case DragonData.ULT_RISE, DragonData.ULT_CHARGE -> DragonPoses.ULT;
+            case DragonData.ULT_FIRE -> DragonPoses.ULT_FIRE;
+            case DragonData.LAND -> stateTicks < T_LAND_CONTACT ? DragonPoses.GLIDE : DragonPoses.GROUND;
+            case DragonData.WALK -> DragonPoses.WALK;
+            default -> DragonPoses.GROUND;
+        };
+    }
+
+    private void shootFireball() {
+        if (target == null) return;
+        Vec3 m = mouth();
+        double spd = DragonConfig.d(DragonConfig.FIREBALL_SPEED, 1.25);
+        Vec3 aim = target.position().add(0, target.getBbHeight() * 0.5, 0);
+        double flight = aim.distanceTo(m) / spd;
+        aim = aim.add(target.getDeltaMovement().scale(flight * 0.8));                 // lead the target
+        Vec3 dir = aim.subtract(m).normalize().scale(spd);
+        EnderFireballEntity fb = new EnderFireballEntity(d.level(), d, dir);
+        fb.setPos(m.x, m.y - 0.5, m.z);
+        fb.setDeltaMovement(dir);
+        d.level().addFreshEntity(fb);
+        sound(SoundEvents.ENDER_DRAGON_SHOOT, 6f, 0.8f + d.getRandom().nextFloat() * 0.15f);
+    }
+
+    // ---- the breath: ONE aim, ONE end point. castJet() decides where the flame ends; that point is
+    //      synced to the clients (they draw the flame and turn the head to it) and the very same
+    //      sample is used - a few ticks later, when the clients have it on screen - for the damage
+    //      and for the fire on the ground. Nothing is ever placed "at the player".
+    static final double JET_R0 = 0.35, JET_R1 = 2.4;            // flame radius at the mouth / at the end (same numbers as the renderer)
+    static final double ULT_R0 = 2.34, ULT_R1 = 6.5;
+    static final int JET_DELAY = 3;                              // ticks the clients are behind (entity data goes out every 3rd tick)
+
+    private record Jet(Vec3 from, Vec3 to, BlockPos fireAt) {}
+    private final java.util.ArrayDeque<Jet> jets = new java.util.ArrayDeque<>();
+    private int lastJetTick = -100;
+
+    /** the head can only reach so far round: keep the aim inside what the neck can do */
+    private Vec3 clampAim(Vec3 want, double maxYaw, double minPitch, double maxPitch) {
+        double yaw = Math.toDegrees(Math.atan2(-want.x, want.z));
+        double pitch = Math.toDegrees(Math.asin(Mth.clamp(want.y, -1, 1)));
+        double dy = Mth.clamp(Mth.wrapDegrees(yaw - d.getYRot()), -maxYaw, maxYaw);
+        pitch = Mth.clamp(pitch, minPitch, maxPitch);
+        double cp = Math.cos(Math.toRadians(pitch));
+        return forward((float) (d.getYRot() + dy)).scale(cp).add(0, Math.sin(Math.toRadians(pitch)), 0).normalize();
+    }
+
+    /** turn the breath towards the target at a limited rate (the head follows this, not the player) */
+    private void trackBreathAim(Vec3 m, double degPerTick) {
+        if (target == null) return;
+        Vec3 want = clampAim(target.position().add(0, target.getBbHeight() * 0.5, 0).subtract(m).normalize(), 62, -72, 38);
+        double ang = Math.acos(Mth.clamp(breathAim.dot(want), -1, 1));
+        if (ang > 1e-4) {
+            double k = Math.min(1.0, Math.toRadians(degPerTick) / ang);
+            breathAim = breathAim.scale(1 - k).add(want.scale(k)).normalize();
+        }
+        breathAim = clampAim(breathAim, 62, -72, 38);
+        turnTowards(target.position(), 1.6f);       // the body turns too, so a target behind it comes into reach
+    }
+
+    /** find where the jet ends, publish it, and hand back the sample the clients are showing now */
+    private Jet castJet(Vec3 m, Vec3 aim, double range) {
+        Vec3 end = m.add(aim.scale(range));
+        BlockHitResult bh = d.level().clip(new ClipContext(m, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d));
+        boolean hit = bh.getType() == HitResult.Type.BLOCK;
+        Vec3 to = hit ? bh.getLocation() : end;
+        d.getEntityData().set(DragonData.JET, new org.joml.Vector3f((float) to.x, (float) to.y, (float) to.z));
+        if (d.tickCount - lastJetTick > 1) jets.clear();
+        lastJetTick = d.tickCount;
+        jets.addLast(new Jet(m, to, hit ? bh.getBlockPos().relative(bh.getDirection()) : null));
+        if (jets.size() <= JET_DELAY) return null;
+        return jets.removeFirst();
+    }
+
+    private void clearJet() {
+        jets.clear();
+        d.getEntityData().set(DragonData.JET, new org.joml.Vector3f(0, DragonData.JET_NONE, 0));
+    }
+
+    /** fire only where the flame really lands, inside the radius the flame has there */
+    private void scorch(BlockPos at, int tries, int spread, boolean longFire) {
+        for (int i = 0; i < tries; i++) {
+            BlockPos p = at.offset(d.getRandom().nextInt(spread * 2 + 1) - spread, 0, d.getRandom().nextInt(spread * 2 + 1) - spread);
+            // never jump to the far side of a wall: the spot must be open to the impact point
+            if (!p.equals(at) && d.level().clip(new ClipContext(Vec3.atCenterOf(at), Vec3.atCenterOf(p), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d)).getType() != HitResult.Type.MISS) continue;
+            for (int dy = 1; dy >= -2; dy--) if (longFire ? EnderFireBlock.tryPlaceLong(d.level(), p.above(dy)) : EnderFireBlock.tryPlace(d.level(), p.above(dy))) break;
+        }
+    }
+
+    /** damage exactly inside the drawn flame: same radius profile as the renderer, measured to the
+     *  victim's box, and never through blocks */
+    private void jetDamage(Jet j, float dmg, double r0, double r1, boolean pierceCooldown) {
+        Vec3 ax = j.to.subtract(j.from);
+        double len = ax.length();
+        if (len < 0.5) return;
+        Vec3 aim = ax.scale(1 / len);
+        AABB box = new AABB(j.from, j.to).inflate(r1 + 2);
+        for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, box, e -> !(e instanceof EnderDragon) && e.isAlive())) {
+            Vec3 c = le.position().add(0, le.getBbHeight() * 0.5, 0);
+            double along = Mth.clamp(c.subtract(j.from).dot(aim), 0, len);
+            double rad = r0 + (r1 - r0) * Math.sqrt(along / len);
+            double a0 = Math.max(0, along - 1.5), a1 = Math.min(len, along + 1.5);
+            if (segBoxDist(j.from.add(aim.scale(a0)), j.from.add(aim.scale(a1)), le.getBoundingBox()) > rad) continue;
+            BlockHitResult h = d.level().clip(new ClipContext(j.from, le.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d));
+            BlockHitResult h2 = d.level().clip(new ClipContext(j.from, c, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d));
+            if (h.getType() != HitResult.Type.MISS && h2.getType() != HitResult.Type.MISS) continue;   // behind cover
+            if (pierceCooldown) le.invulnerableTime = 0;
+            le.hurt(d.damageSources().indirectMagic(d, d), dmg);
+        }
+    }
+
+    private void tickBreath() {
+        Vec3 m = mouth();
+        trackBreathAim(m, DragonConfig.d(DragonConfig.BREATH_TURN_RATE, 2.2));
+        double range = DragonConfig.d(DragonConfig.BREATH_RANGE, 26.0) * Math.max(1, sf());
+        Jet j = castJet(m, breathAim, range);
+        if (actionTicks % 16 == 0) sound(SoundEvents.ENDER_DRAGON_SHOOT, 3f, 0.5f);
+        if (j == null) return;
+        if (actionTicks % 5 == 0) jetDamage(j, (float) DragonConfig.d(DragonConfig.BREATH_DAMAGE, 6.0), JET_R0, JET_R1 * Math.max(1, sf()), false);
+        if (j.fireAt != null && actionTicks % 3 == 0) scorch(j.fireAt, 2, 1, false);
+        if (actionTicks % 10 == 0) level().playSound(null, j.to.x, j.to.y, j.to.z, SoundEvents.FIRECHARGE_USE, SoundSource.HOSTILE, 2f, 0.5f);
+    }
+
+    /** the tail is swept along its baked path: tip and middle; a hit launches the victim hard */
+    private void tailHit(int t) {
+        double kb = DragonConfig.d(DragonConfig.TAIL_KNOCKBACK, 3.2);
+        for (float[][] tr : new float[][][]{DragonPoses.TRACK_TAIL_TIP, DragonPoses.TRACK_TAIL_7, DragonPoses.TRACK_TAIL_MID, DragonPoses.TRACK_TAIL_3}) {
+            Vec3 a = track(tr, t - 1), b = track(tr, t);
+            Vec3 sweep = b.subtract(a).multiply(1, 0, 1);
+            Vec3 dir = sweep.lengthSqr() > 1e-4 ? sweep.normalize() : forward(d.getYRot() - 90);
+            sweepHit(tr, t, 2.4, (float) DragonConfig.d(DragonConfig.TAIL_DAMAGE, 20.0), dir.scale(kb).add(0, 0.85, 0));
+        }
+    }
+
+    // ------------------------------------------------------------ ULTIMATE
+    private boolean ultAllowed() {
+        return DragonConfig.b(DragonConfig.ULT_ENABLED, true);
+    }
+
+    private void startUltimate() {
+        ultUsed = true;
+        setAction(DragonData.NONE);
+        strafePhase = 0;
+        approachLanding = false;
+        spitsLeft = 0;
+        if (DragonData.onGround(state) || state == DragonData.LAND) {
+            ultPending = true;                  // take off first, then rise
+            setState(DragonData.TAKEOFF);
+        } else {
+            beginUltRise();
+        }
+    }
+
+    private void beginUltRise() {
+        BlockPos o = origin();
+        // right above the nest (exit portal)
+        ultPoint = new Vec3(o.getX() + 0.5, Math.max(surfaceY(o.getX() + 0.5, o.getZ() + 0.5), o.getY() + 60) + 30 * sf(), o.getZ() + 0.5);
+        setState(DragonData.ULT_RISE);
+        sound(SoundEvents.ENDER_DRAGON_GROWL, 10f, 0.5f);
+    }
+
+    private void hoverAt(Vec3 p, double maxSpeed) {
+        Vec3 to = p.subtract(d.position());
+        double dist = to.length();
+        if (dist > 0.05) d.move(MoverType.SELF, to.normalize().scale(Math.min(maxSpeed, dist * 0.08)));
+    }
+
+    /** every End crystal around ties its beam to the dragon's chest and pours power into it */
+    private void linkCrystals(boolean on) {
+        Vec3 chest = modelToWorld(d, new float[]{0f, 70f, -30f}, d.getYRot());
+        BlockPos tgt = on ? BlockPos.containing(chest) : null;
+        for (EndCrystal c : d.level().getEntitiesOfClass(EndCrystal.class, d.getBoundingBox().inflate(200))) {
+            c.setBeamTarget(tgt);
+        }
+        if (on && stateTicks % 10 == 0 && d.getHealth() < d.getMaxHealth()) d.heal(1.5f);
+    }
+
+    private void tickUltRise() {
+        hoverAt(ultPoint, 1.2);
+        if (target != null) turnTowards(target.position(), 3f);
+        if (stateTicks >= 20 && stateTicks % 5 == 0) linkCrystals(true);
+        if (stateTicks >= T_ULT_RISE) setState(DragonData.ULT_CHARGE);
+    }
+
+    private void tickUltCharge() {
+        hoverAt(ultPoint, 0.3);
+        if (target == null) target = findTarget(200);
+        if (target != null) turnTowards(target.position(), 2f);
+        if (stateTicks % 5 == 0) linkCrystals(true);
+        if (stateTicks % 20 == 0) sound(SoundEvents.BEACON_AMBIENT, 6f, 0.5f + stateTicks / 160f);
+        if (stateTicks == 96) sound(SoundEvents.ENDER_DRAGON_GROWL, 10f, 0.4f);
+        if (stateTicks == T_ULT_BURST) {
+            // it clenches everything and the stored power bursts out: a shock wave rolls over the island
+            sound(SoundEvents.GENERIC_EXPLODE.value(), 8f, 0.4f);
+            sound(SoundEvents.WARDEN_SONIC_BOOM, 6f, 0.6f);
+            Vec3 below = new Vec3(d.getX(), surfaceY(d.getX(), d.getZ()), d.getZ());
+            double r = 34 * sf();
+            for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, new AABB(below, below).inflate(r, 60, r), e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                Vec3 v = le.position().subtract(below).multiply(1, 0, 1);
+                double dist = v.length();
+                if (dist > r) continue;
+                double f = 1 - dist / r;
+                le.hurt(d.damageSources().mobAttack(d), (float) (4 + 6 * f));
+                Vec3 dir = dist > 0.01 ? v.normalize() : new Vec3(1, 0, 0);
+                le.push(dir.x * (0.8 + 1.6 * f), 0.5 + 0.4 * f, dir.z * (0.8 + 1.6 * f));
+                le.hurtMarked = true;
+            }
+        }
+        if (stateTicks >= T_ULT_CHARGE) {
+            linkCrystals(false);
+            ultTicksLeft = DragonConfig.i(DragonConfig.ULT_TICKS, 180);
+            ultAim = target != null ? target.getEyePosition().subtract(mouth()).normalize() : new Vec3(0, -1, 0);
+            setState(DragonData.ULT_FIRE);
+        }
+    }
+
+    /** the enormous breath: follows the most exposed player slowly; blocks (the obsidian pillars) are the only cover */
+    private void tickUltFire() {
+        hoverAt(ultPoint, 0.2);
+        Vec3 m = mouth();
+        // choose the closest player that can be SEEN; hidden players are ignored
+        LivingEntity aimAt = null;
+        double best = 1e9;
+        for (ServerPlayer p : level().players()) {
+            if (!validTarget(p)) continue;
+            BlockHitResult h = d.level().clip(new ClipContext(m, p.getEyePosition(), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, d));
+            boolean seen = h.getType() == HitResult.Type.MISS;
+            double dd = p.distanceToSqr(d) + (seen ? 0 : 1e6);
+            if (dd < best) { best = dd; aimAt = p; }
+        }
+        if (aimAt != null) {
+            target = aimAt;
+            Vec3 want = aimAt.position().add(0, 0.6, 0).subtract(m).normalize();
+            double maxTurn = Math.toRadians(1.5);
+            double ang = Math.acos(Mth.clamp(ultAim.dot(want), -1, 1));
+            if (ang > 1e-4) {
+                double k = Math.min(1.0, maxTurn / ang);
+                ultAim = ultAim.scale(1 - k).add(want.scale(k)).normalize();
+            }
+            turnTowards(aimAt.position(), 1.0f);
+        }
+        breathAim = ultAim;
+        double range = DragonConfig.d(DragonConfig.ULT_RANGE, 260.0) * Math.max(1, sf());
+        Jet j = castJet(m, ultAim, range);
+        if (stateTicks % 10 == 0) sound(SoundEvents.ENDER_DRAGON_SHOOT, 8f, 0.35f);
+        if (j != null) {
+            if (stateTicks % 4 == 0) jetDamage(j, (float) DragonConfig.d(DragonConfig.ULT_DAMAGE, 9.0), ULT_R0, ULT_R1 * Math.max(1, sf()), true);
+            if (j.fireAt != null && stateTicks % 2 == 0) scorch(j.fireAt, 4, 3, true);
+            if (stateTicks % 8 == 0) level().playSound(null, j.to.x, j.to.y, j.to.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 1.5f, 0.4f);
+        }
+        if (--ultTicksLeft <= 0) setState(DragonData.ULT_END);
+    }
+
+    /** current breath direction (server), for anything that needs it */
+    public Vec3 breathAim() { return breathAim; }
+
+    /** ground shock wave: damage + outward knockback, falling off with distance */
+    private void impactDamage(Vec3 c, double radius, float dmg, double kb) {
+        for (LivingEntity le : d.level().getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(radius, 4, radius), e -> !(e instanceof EnderDragon))) {
+            Vec3 v = le.position().subtract(c).multiply(1, 0, 1);
+            double dist = v.length();
+            if (dist > radius) continue;
+            if (!le.onGround() && le.getY() - c.y > 2.5) continue;     // jumping over the wave avoids it
+            double f = 1.0 - dist / radius;
+            le.hurt(d.damageSources().mobAttack(d), (float) (dmg * (0.35 + 0.65 * f)));
+            Vec3 dir = dist > 0.01 ? v.normalize() : new Vec3(1, 0, 0);
+            le.push(dir.x * kb * (0.4 + f), 0.35 + 0.4 * f, dir.z * kb * (0.4 + f));
+            le.hurtMarked = true;
+        }
+    }
+
+    // ---------------------------------------------------------------- DEATH
+    private void tickDeathFall() {
+        vy = Math.max(vy - 0.06, -1.6);
+        double g = groundAt(d.level(), d.getX(), d.getZ(), d.getY() + 1);
+        double ny = d.getY() + vy;
+        Vec3 f = forward(d.getYRot()).scale(0.18);
+        if (!Double.isNaN(g) && ny <= g) {
+            d.setPos(d.getX() + f.x, g, d.getZ() + f.z);
+            sound(SoundEvents.GENERIC_EXPLODE.value(), 3f, 0.4f);
+            setState(DragonData.DEATH);
+            d.setHealth(0.0f);     // vanilla tickDeath takes over: rays, XP, exit portal, egg
+        } else {
+            d.setPos(d.getX() + f.x, ny, d.getZ() + f.z);
+            if (stateTicks > 400) { setState(DragonData.DEATH); d.setHealth(0.0f); }
+        }
+    }
+
+    /** called from the tickDeath() redirect instead of vanilla's "rise 0.1/tick" */
+    public void deathMove() {
+        if (d.level().isClientSide) return;
+        if (state != DragonData.DEATH) setState(DragonData.DEATH);
+        double g = groundAt(d.level(), d.getX(), d.getZ(), d.getY() + 1);
+        if (!Double.isNaN(g) && d.getY() > g + 0.05) {
+            vy = Math.max(vy - 0.06, -1.6);
+            d.setPos(d.getX(), Math.max(g, d.getY() + vy), d.getZ());
+        }
+        updateParts();
+    }
+
+    // --------------------------------------------------------------- client
+    private int lastSeenState = Integer.MIN_VALUE;
+
+    /** client copy: follow the synced state so part hitboxes (used for picking) match */
+    public void clientTick() {
+        int packed = d.getEntityData().get(DragonData.STATE);
+        if (packed != lastSeenState) {
+            lastSeenState = packed;
+            state = DragonData.id(packed);
+            stateTicks = 0;
+        }
+        stateTicks++;
+        action = DragonData.id(d.getEntityData().get(DragonData.ACTION));
+        updateParts();
+    }
+
+    // ------------------------------------------------------------ hitboxes
+    private DragonHitboxes hitboxes;
+
+    /** the animated hitboxes and the shared animation clock (null until the first update or when switched off) */
+    public DragonHitboxes hitboxes() { return hitboxes; }
+
+    public void updateParts() {
+        // animated hitboxes (head, neck, body, legs, wings, tail follow the bones); the old static boxes stay as a fallback
+        if (DragonConfig.b(DragonConfig.ANIMATED_HITBOXES, true) && d.getSubEntities().length == DragonHitboxes.PARTS) {
+            if (hitboxes == null) hitboxes = new DragonHitboxes(d);
+            if (hitboxes.update()) return;
+        }
+        EnderDragonPart[] parts = d.getSubEntities();
+        float[][] tbl = poseTable();
+        boolean ground = DragonData.onGround(state) || state == DragonData.LAND;
+        // on the ground the wing parts become the front legs, the third tail part the hind legs
+        // and the body box reaches down to the ground: everything a player on foot can hit
+        int[] idx = ground ? new int[]{0, 1, 12, 3, 4, 11, 9, 10} : new int[]{0, 1, 2, 3, 4, 5, 6, 7};
+        if (ground != partsGround || !partsSized) resizeParts(ground);
+        for (int i = 0; i < parts.length && i < 8; i++) {
+            EnderDragonPart p = parts[i];
+            Vec3 old = p.position();
+            float[] pt = tbl[Math.min(idx[i], tbl.length - 1)];
+            Vec3 w = modelToWorld(d, pt, d.getYRot());
+            double y = ground && (i == 2 || i >= 5) ? d.getY() : w.y - p.getBbHeight() * 0.5;   // ground parts stand on the ground
+            p.setPos(w.x, y, w.z);
+            p.xo = old.x; p.yo = old.y; p.zo = old.z;
+            p.xOld = old.x; p.yOld = old.y; p.zOld = old.z;
+        }
+    }
+
+    private boolean partsGround, partsSized;
+
+    private void resizeParts(boolean ground) {
+        partsGround = ground;
+        partsSized = true;
+        double s = DragonConfig.scale() / 1.6;
+        float[][] sizes = ground
+                ? new float[][]{{3.2f, 2.8f}, {3.6f, 3.6f}, {6.5f, 7.5f}, {3.8f, 3.4f}, {3.2f, 2.8f}, {6.0f, 5.5f}, {3.4f, 6.0f}, {3.4f, 6.0f}}
+                : new float[][]{{3.0f, 2.6f}, {3.6f, 3.6f}, {6.0f, 5.2f}, {3.6f, 3.2f}, {2.6f, 2.4f}, {1.8f, 1.8f}, {5.0f, 2.0f}, {5.0f, 2.0f}};
+        EnderDragonPart[] parts = d.getSubEntities();
+        for (int i = 0; i < parts.length && i < sizes.length; i++) {
+            ((EnderDragonPartAccessor) parts[i]).eygarsDragon$setSize(EntityDimensions.scalable((float) (sizes[i][0] * s), (float) (sizes[i][1] * s)));
+            parts[i].refreshDimensions();
+        }
+    }
+}
