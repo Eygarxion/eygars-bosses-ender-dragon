@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -87,6 +88,8 @@ public class EnderFireBlock extends Block {
                 min = DragonConfig.i(DragonConfig.ULT_FIRE_LIFETIME, 600);
                 max = min + min / 4;
             }
+            // Fire of the ultimate over normal fire: the pending tick would win and end it early.
+            if (old.is(this)) ((ServerLevel) level).getBlockTicks().clearArea(new BoundingBox(pos));
             level.scheduleTick(pos, this, min + level.random.nextInt(max - min + 1));
         }
     }

@@ -47,7 +47,11 @@ public final class DragonProcedural {
 
     static final class Smooth {
         float aimYaw, aimPitch, bank, bodyPitch, bodyRoll, drop, climb;
-        float lastYaw = Float.NaN;
+        float lastYaw = Float.NaN, yawRate;
+        int yawTick;
+        // Time since the last frame in 60ths of a second: the rates below are per frame at 60 fps
+        // and must not make the head or the breath slower on a slow client.
+        float step, lastTime = Float.NaN;
         Vec3 jet;
     }
 
@@ -60,6 +64,9 @@ public final class DragonProcedural {
         int st = DragonData.id(d.getEntityData().get(DragonData.STATE));
         int act = DragonData.id(d.getEntityData().get(DragonData.ACTION));
         float pt = state.getPartialTick();
+        float time = d.tickCount + pt;
+        sm.step = Float.isNaN(sm.lastTime) ? 1f : Mth.clamp((time - sm.lastTime) * 3f, 0f, 12f);
+        sm.lastTime = time;
         Ctx c = new Ctx(model, d, pt);
 
         for (String b :
@@ -72,7 +79,7 @@ public final class DragonProcedural {
         blink(c, st, d);
 
         if (DragonData.flying(st) && st != DragonData.TAKEOFF) bank(c, sm, d);
-        else sm.bank *= 0.9f;
+        else sm.bank -= sm.bank * ease(0.1f, sm);
         aim(c, sm, d, st, act);
         boolean grounded =
                 DragonData.onGround(st) || (st == DragonData.LAND) || (st == DragonData.TAKEOFF);
@@ -122,13 +129,17 @@ public final class DragonProcedural {
             bendWings(c);
         }
         if (!grounded || st == DragonData.DEATH || !DragonConfig.cb(DragonConfig.LEG_IK, true)) {
-            sm.drop *= 0.8f;
+            sm.drop -= sm.drop * ease(0.2f, sm);
             GeoBone root = c.bone("root");
             if (root != null) root.setPosY(sm.drop);
         }
         captureMouth(c, d);
         burn(c, model, d, pt);
         nanGuard(model, sm);
+    }
+
+    static float ease(float k, Smooth sm) {
+        return 1f - (float) Math.pow(1f - k, sm.step);
     }
 
     static void captureMouth(Ctx c, EnderDragon d) {
@@ -380,12 +391,14 @@ public final class DragonProcedural {
     }
 
     static void bank(Ctx c, Smooth sm, EnderDragon d) {
-        float y = d.getYRot();
-        if (Float.isNaN(sm.lastYaw)) sm.lastYaw = y;
-        float rate = Mth.wrapDegrees(y - sm.lastYaw);
-        sm.lastYaw = y;
-        float want = Mth.clamp(-rate * 9f, -38f, 38f) * Mth.DEG_TO_RAD;
-        sm.bank += (want - sm.bank) * 0.06f;
+        if (d.tickCount != sm.yawTick) {
+            float y = d.getYRot();
+            sm.yawRate = Float.isNaN(sm.lastYaw) ? 0f : Mth.wrapDegrees(y - sm.lastYaw);
+            sm.lastYaw = y;
+            sm.yawTick = d.tickCount;
+        }
+        float want = Mth.clamp(-sm.yawRate * 9f, -38f, 38f) / 3f * Mth.DEG_TO_RAD;
+        sm.bank += (want - sm.bank) * ease(0.06f, sm);
 
         float vyv = (float) (d.getY() - d.yo);
         int stNow = DragonData.id(d.getEntityData().get(DragonData.STATE));
@@ -393,7 +406,7 @@ public final class DragonProcedural {
                 (stNow == DragonData.FLY || stNow == DragonData.GLIDE)
                         ? Mth.clamp(vyv * 0.9f, -0.45f, 0.45f)
                         : 0f;
-        sm.climb += (wantClimb - sm.climb) * 0.05f;
+        sm.climb += (wantClimb - sm.climb) * ease(0.05f, sm);
         GeoBone body = c.bone("body");
         if (body != null) {
             body.setRotZ(body.getRotZ() + sm.bank);
@@ -468,7 +481,7 @@ public final class DragonProcedural {
             sm.jet =
                     sm.jet == null || sm.jet.distanceToSqr(now) > 60 * 60
                             ? now
-                            : sm.jet.lerp(now, 0.3);
+                            : sm.jet.lerp(now, ease(0.3f, sm));
             if (act != DragonData.BREATH_CHARGE) DragonRenderer.JET.put(d.getId(), sm.jet);
             else DragonRenderer.JET.remove(d.getId());
             wantAim = true;
@@ -499,7 +512,7 @@ public final class DragonProcedural {
                                 * strength;
             }
         }
-        float rate = firing ? 0.09f : 0.05f;
+        float rate = (firing ? 0.09f : 0.05f) * sm.step;
         sm.aimYaw += Mth.clamp(wy - sm.aimYaw, -rate, rate);
         sm.aimPitch += Mth.clamp(wp - sm.aimPitch, -rate * 0.8f, rate * 0.8f);
         String[] bones = {"neck4", "neck5", "neck6", "head"};
@@ -567,9 +580,9 @@ public final class DragonProcedural {
                 (st == DragonData.SLEEP || st == DragonData.WAKE || st == DragonData.ROAR)
                         ? 0.03f
                         : 0.08f;
-        sm.bodyPitch += (wantPitch - sm.bodyPitch) * follow;
-        sm.bodyRoll += (wantRoll - sm.bodyRoll) * follow;
-        sm.drop += (wantDrop - sm.drop) * (st == DragonData.WAKE ? 0.03f : 0.2f);
+        sm.bodyPitch += (wantPitch - sm.bodyPitch) * ease(follow, sm);
+        sm.bodyRoll += (wantRoll - sm.bodyRoll) * ease(follow, sm);
+        sm.drop += (wantDrop - sm.drop) * ease(st == DragonData.WAKE ? 0.03f : 0.2f, sm);
         GeoBone body = c.bone("body"), root = c.bone("root");
         if (body != null) {
             body.setRotX(body.getRotX() + sm.bodyPitch);

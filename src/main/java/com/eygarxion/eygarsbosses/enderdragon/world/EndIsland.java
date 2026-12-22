@@ -170,6 +170,12 @@ public final class EndIsland {
         return st.is(Blocks.BONE_BLOCK) || st.is(Blocks.END_STONE_BRICKS);
     }
 
+    // While the End generates, the island is being written right now. Later only an End that has
+    // the island gets the spires, an older one keeps its vanilla pillars.
+    public static boolean hasSpires(LevelAccessor level) {
+        return enabled() && (!(level instanceof Level) || isOurIsland(level));
+    }
+
     public static boolean hasDais(LevelAccessor level) {
         return enabled()
                 && level.getBlockState(

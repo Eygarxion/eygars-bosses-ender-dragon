@@ -104,6 +104,7 @@ public class DragonBrain {
     private Vec3 ultPoint;
     private Vec3 ultAim = new Vec3(0, -1, 0);
     private int ultTicksLeft;
+    private int unlinkIn = 40;
     private final Set<Integer> hitThisAction = new HashSet<>();
 
     public DragonBrain(EnderDragon dragon) {
@@ -223,6 +224,12 @@ public class DragonBrain {
                 return false;
         }
         return e.distanceToSqr(d) < 220 * 220;
+    }
+
+    // Spectators and creative players are left alone, as with the vanilla dragon.
+    private boolean hittable(LivingEntity e) {
+        if (e instanceof EnderDragon) return false;
+        return e instanceof Player ? validTarget(e) : e.isAlive();
     }
 
     private LivingEntity findTarget(double maxDist) {
@@ -440,6 +447,10 @@ public class DragonBrain {
         }
         acc.eygarsDragon$checkCrystals();
 
+        // A dragon saved in the middle of its ultimate leaves the crystals pointing at it. They
+        // may load a little later than the dragon does.
+        if (unlinkIn > 0 && --unlinkIn == 0 && !DragonData.ultimate(state)) linkCrystals(false);
+
         // Vanilla puts the dragon into DYING at zero health. If the ultimate is still
         // unused, cancel that and fire the ultimate first.
         boolean dying = d.getPhaseManager().getCurrentPhase().getPhase() == EnderDragonPhase.DYING;
@@ -597,7 +608,7 @@ public class DragonBrain {
                     level().getEntitiesOfClass(
                                     LivingEntity.class,
                                     d.getBoundingBox().inflate(12 * sf()),
-                                    e -> !(e instanceof EnderDragon))) {
+                                    this::hittable)) {
                 Vec3 push =
                         le.position()
                                 .subtract(d.position())
@@ -1366,11 +1377,7 @@ public class DragonBrain {
         AABB box = new AABB(a, b).inflate(r + 2);
         LivingEntity first = null;
         for (LivingEntity le :
-                d.level()
-                        .getEntitiesOfClass(
-                                LivingEntity.class,
-                                box,
-                                e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                d.level().getEntitiesOfClass(LivingEntity.class, box, this::hittable)) {
             if (hitThisAction.contains(le.getId())) continue;
             if (segBoxDist(a, b, le.getBoundingBox()) > r) continue;
             hitThisAction.add(le.getId());
@@ -1386,6 +1393,8 @@ public class DragonBrain {
     }
 
     private void holdAt(LivingEntity v, Vec3 p) {
+        // A rider would stay on the mount and only take the damage.
+        if (v.isPassenger()) v.stopRiding();
         if (v instanceof ServerPlayer sp) {
             sp.connection.teleport(p.x, p.y, p.z, sp.getYRot(), sp.getXRot());
         } else {
@@ -1451,7 +1460,7 @@ public class DragonBrain {
                             .getEntitiesOfClass(
                                     LivingEntity.class,
                                     new AABB(paw, paw).inflate(r + 1, 4, r + 1),
-                                    e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                                    this::hittable)) {
                 double dd = le.position().subtract(paw).multiply(1, 0, 1).length();
                 if (dd < r && Math.abs(le.getY() - d.getY()) < 3 && dd < bd) {
                     bd = dd;
@@ -1467,7 +1476,7 @@ public class DragonBrain {
             impactDamage(new Vec3(paw.x, d.getY(), paw.z), 5 * sf(), 3f, 0.8);
         }
         if (held != null && t > T_PIN_HIT && t < T_PIN_RELEASE) {
-            if (!held.isAlive()) {
+            if (!held.isAlive() || held.level() != d.level()) {
                 held = null;
             } else {
                 Vec3 paw = track(DragonPoses.TRACK_PIN, t);
@@ -1502,11 +1511,7 @@ public class DragonBrain {
                 d.getBoundingBox()
                         .inflate(Math.max(front, back) + 2, 6 * sf(), Math.max(front, back) + 2);
         for (LivingEntity le :
-                d.level()
-                        .getEntitiesOfClass(
-                                LivingEntity.class,
-                                box,
-                                e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                d.level().getEntitiesOfClass(LivingEntity.class, box, this::hittable)) {
             if (le == held) continue;
             if (le.getY() > d.getY() + 70 * s) continue;
             Vec3 v = le.position().subtract(d.position());
@@ -1669,11 +1674,7 @@ public class DragonBrain {
         Vec3 aim = ax.scale(1 / len);
         AABB box = new AABB(j.from, j.to).inflate(r1 + 2);
         for (LivingEntity le :
-                d.level()
-                        .getEntitiesOfClass(
-                                LivingEntity.class,
-                                box,
-                                e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                d.level().getEntitiesOfClass(LivingEntity.class, box, this::hittable)) {
             Vec3 c = le.position().add(0, le.getBbHeight() * 0.5, 0);
             double along = Mth.clamp(c.subtract(j.from).dot(aim), 0, len);
             double rad = r0 + (r1 - r0) * Math.sqrt(along / len);
@@ -1828,7 +1829,7 @@ public class DragonBrain {
                             .getEntitiesOfClass(
                                     LivingEntity.class,
                                     new AABB(below, below).inflate(r, 60, r),
-                                    e -> !(e instanceof EnderDragon) && e.isAlive())) {
+                                    this::hittable)) {
                 Vec3 v = le.position().subtract(below).multiply(1, 0, 1);
                 double dist = v.length();
                 if (dist > r) continue;
@@ -1922,7 +1923,7 @@ public class DragonBrain {
                         .getEntitiesOfClass(
                                 LivingEntity.class,
                                 new AABB(c, c).inflate(radius, 4, radius),
-                                e -> !(e instanceof EnderDragon))) {
+                                this::hittable)) {
             Vec3 v = le.position().subtract(c).multiply(1, 0, 1);
             double dist = v.length();
             if (dist > radius) continue;

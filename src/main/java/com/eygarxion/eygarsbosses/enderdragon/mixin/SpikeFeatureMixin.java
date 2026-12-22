@@ -21,7 +21,7 @@ public abstract class SpikeFeatureMixin {
     @Inject(method = "getSpikesForLevel", at = @At("HEAD"), cancellable = true)
     private static void eygarsDragon$spikes(
             WorldGenLevel level, CallbackInfoReturnable<List<SpikeFeature.EndSpike>> cir) {
-        if (EndIsland.enabled()) cir.setReturnValue(EndIsland.spikes());
+        if (EndIsland.hasSpires(level)) cir.setReturnValue(EndIsland.spikes());
     }
 
     @Inject(method = "placeSpike", at = @At("HEAD"), cancellable = true)
@@ -31,7 +31,7 @@ public abstract class SpikeFeatureMixin {
             SpikeConfiguration config,
             SpikeFeature.EndSpike spike,
             CallbackInfo ci) {
-        if (!EndIsland.enabled()) return;
+        if (!EndIsland.hasSpires(level)) return;
         EndIsland.placeSpire(level, random, config, spike);
         ci.cancel();
     }

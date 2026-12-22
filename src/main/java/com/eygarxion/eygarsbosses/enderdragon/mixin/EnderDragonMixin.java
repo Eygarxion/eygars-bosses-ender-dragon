@@ -7,6 +7,7 @@ import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
 
+import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -16,6 +17,11 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraft.world.entity.boss.EnderDragonPart;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
@@ -83,6 +89,29 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
 
         this.setId(
                 EntityAccessor.eygarsDragon$counter().getAndAdd(this.subEntities.length + 1) + 1);
+    }
+
+    // The attribute stops at 1024, the maxHealth option goes higher. Modifiers of other mods
+    // count the same way as in AttributeInstance.
+    @Override
+    public double getAttributeValue(Holder<Attribute> attribute) {
+        AttributeInstance hp =
+                DragonConfig.enabled() && attribute.equals(Attributes.MAX_HEALTH)
+                        ? this.getAttribute(attribute)
+                        : null;
+        if (hp == null
+                || !(attribute.value() instanceof RangedAttribute range)
+                || hp.getBaseValue() <= range.getMaxValue())
+            return super.getAttributeValue(attribute);
+        double flat = hp.getBaseValue(), share = 1, total = 1;
+        for (AttributeModifier m : hp.getModifiers()) {
+            switch (m.operation()) {
+                case ADD_VALUE -> flat += m.amount();
+                case ADD_MULTIPLIED_BASE -> share += m.amount();
+                case ADD_MULTIPLIED_TOTAL -> total *= 1 + m.amount();
+            }
+        }
+        return Math.max(range.getMinValue(), flat * share * total);
     }
 
     @Override

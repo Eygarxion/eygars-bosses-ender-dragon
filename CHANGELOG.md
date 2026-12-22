@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2
+
+- Respawning the dragon in an End from before this mod no longer builds the claw spires over the old island. The vanilla pillars are used there.
+- Spectators and creative players are no longer pushed, grabbed or pinned (creative players still are with `targetCreative` on).
+- End crystals no longer keep a beam to an empty spot when the world was saved during the ultimate. Worlds that already have such beams are cleaned up.
+- Fire of the ultimate keeps its long lifetime where normal purple fire was already burning.
+- `maxHealth` above 1024 now works. The game capped it silently before. A boss saved with such a setting comes back with the health it had, not refilled.
+- Hitbox state from the previous world is no longer picked up after switching worlds.
+- A player who leaves the dimension while pinned is no longer dragged along to the dragon's coordinates.
+- Grabbing or pinning a rider takes them off the mount.
+- The breath stays visible when the dragon itself is out of view.
+- Head, breath, banking and legs move at the same speed at any frame rate. On a slow client the drawn breath fell behind the real one.
+
 ## 1.0.1
 
 - Items lying in the dragon's purple fire now burn the same way they do in normal fire. Fire-resistant items still survive, and the fire's damage, look and lifetime are unchanged.

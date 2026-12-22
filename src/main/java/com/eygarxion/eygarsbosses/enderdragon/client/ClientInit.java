@@ -49,6 +49,7 @@ public final class ClientInit {
         DragonProcedural.SMOOTH.clear();
         DragonProcedural.BURNING.clear();
         DragonProcedural.DECAY_SEEN.clear();
+        AnimObserverImpl.DRAWN.clear();
         BossBarRenderer.LAG.clear();
         CameraShake.RINGS.clear();
     }

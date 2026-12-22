@@ -76,6 +76,8 @@ public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, Drago
 
     @Override
     public boolean shouldRender(EnderDragon e, Frustum frustum, double x, double y, double z) {
+        // The breath reaches far outside the body, keep drawing while it runs.
+        if (e.getEntityData().get(DragonData.JET).y > DragonData.JET_NONE + 1) return true;
         double r = 34.0 * DragonConfig.scale() / 1.6;
         return frustum.isVisible(e.getBoundingBox().inflate(r, r * 0.6, r).expandTowards(0, -6, 0));
     }
