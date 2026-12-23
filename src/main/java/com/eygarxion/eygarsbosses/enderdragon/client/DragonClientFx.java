@@ -228,8 +228,11 @@ public final class DragonClientFx {
                                     ? DragonPoses.TRACK_CLAW_R
                                     : DragonPoses.TRACK_CLAW_L;
                     Vec3 c =
-                            DragonBrain.modelToWorld(
-                                    d, ctr[Math.min(at, ctr.length - 1)], d.getYRot());
+                            DragonBrain.stretched(
+                                    d,
+                                    DragonBrain.modelToWorld(
+                                            d, ctr[Math.min(at, ctr.length - 1)], d.getYRot()),
+                                    DragonBrain.clawStretch());
                     lv.addParticle(ParticleTypes.SWEEP_ATTACK, c.x, c.y, c.z, 0, 0, 0);
                     if (at == 12) shakeAt(d, 0.3f);
                 }
@@ -274,8 +277,11 @@ public final class DragonClientFx {
                                 DragonPoses.TRACK_TAIL_TIP, DragonPoses.TRACK_TAIL_7
                             }) {
                         Vec3 c =
-                                DragonBrain.modelToWorld(
-                                        d, ttr[Math.min(at, ttr.length - 1)], d.getYRot());
+                                DragonBrain.stretched(
+                                        d,
+                                        DragonBrain.modelToWorld(
+                                                d, ttr[Math.min(at, ttr.length - 1)], d.getYRot()),
+                                        DragonBrain.tailStretch());
                         lv.addParticle(ParticleTypes.SWEEP_ATTACK, c.x, c.y + 0.5, c.z, 0, 0, 0);
                         dustBurst(lv, new Vec3(c.x, d.getY(), c.z), 1.2 * s, 6 * (amt + 1));
                     }
@@ -287,7 +293,12 @@ public final class DragonClientFx {
             }
             case DragonData.TAIL_SLAM -> {
                 if (at == 21) {
-                    Vec3 c = DragonBrain.modelToWorld(d, DragonPoses.TRACK_SLAM[21], d.getYRot());
+                    Vec3 c =
+                            DragonBrain.stretched(
+                                    d,
+                                    DragonBrain.modelToWorld(
+                                            d, DragonPoses.TRACK_SLAM[21], d.getYRot()),
+                                    DragonBrain.tailStretch());
                     Vec3 g = new Vec3(c.x, d.getY(), c.z);
                     shakeAt(d, 1.4f);
                     dustBurst(lv, g, 3.5 * s, 70 * (amt + 1));

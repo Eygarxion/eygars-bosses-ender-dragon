@@ -1,5 +1,6 @@
 package com.eygarxion.eygarsbosses.enderdragon;
 
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 public final class DragonConfig {
@@ -25,6 +26,7 @@ public final class DragonConfig {
     public static final ModConfigSpec.IntValue GROUND_PHASE_COOLDOWN;
     public static final ModConfigSpec.DoubleValue FIREBALL_DAMAGE;
     public static final ModConfigSpec.IntValue FIREBALL_COUNT;
+    public static final ModConfigSpec.IntValue FILE_VERSION;
     public static final ModConfigSpec.DoubleValue FIREBALL_SPEED;
     public static final ModConfigSpec.IntValue FIRE_LIFETIME_MIN;
     public static final ModConfigSpec.IntValue FIRE_LIFETIME_MAX;
@@ -111,6 +113,10 @@ public final class DragonConfig {
                                         + " one) sleeps beside the exit portal until a player comes"
                                         + " near")
                         .define("sleepOnFirstFight", true);
+        FILE_VERSION =
+                common.translation(key("general.fileVersion"))
+                        .comment("Set by the mod, please leave it alone")
+                        .defineInRange("fileVersion", 0, 0, 1);
         common.pop();
         common.translation(key("movement")).push("movement");
         FLY_SPEED =
@@ -147,8 +153,10 @@ public final class DragonConfig {
                         .defineInRange("fireballDamage", 12.0, 0.0, 200.0);
         FIREBALL_COUNT =
                 common.translation(key("fire.fireballCount"))
-                        .comment("Fireballs per volley at full health (+1 below 50%)")
-                        .defineInRange("fireballCount", 2, 1, 8);
+                        .comment(
+                                "Fireballs thrown with every shot. The first one flies at the"
+                                        + " target, the others beside it")
+                        .defineInRange("fireballCount", 1, 1, 8);
         FIREBALL_SPEED =
                 common.translation(key("fire.fireballSpeed"))
                         .comment("Fireball speed, blocks per tick")
@@ -199,8 +207,10 @@ public final class DragonConfig {
                         .defineInRange("clawDamage", 23.0, 0.0, 200.0);
         CLAW_REACH =
                 common.translation(key("melee.clawReach"))
-                        .comment("Claw reach at scale 1.6, in blocks")
-                        .defineInRange("clawReach", 9.0, 1.0, 40.0);
+                        .comment(
+                                "How far in front of the dragon a claw strike hits at scale 1.6, in"
+                                        + " blocks. Moves the hits, not the model")
+                        .defineInRange("clawReach", 9.0, 4.0, 18.0);
         STOMP_DAMAGE =
                 common.translation(key("melee.stompDamage"))
                         .comment("Damage of a stomp")
@@ -219,8 +229,10 @@ public final class DragonConfig {
                         .defineInRange("tailDamage", 20.0, 0.0, 200.0);
         TAIL_REACH =
                 common.translation(key("melee.tailReach"))
-                        .comment("Reach of the tail strike, in blocks")
-                        .defineInRange("tailReach", 18.0, 1.0, 60.0);
+                        .comment(
+                                "How far behind the dragon the tail strikes hit at scale 1.6, in"
+                                        + " blocks. Moves the hits, not the model")
+                        .defineInRange("tailReach", 18.0, 8.0, 36.0);
         LANDING_DAMAGE =
                 common.translation(key("melee.landingDamage"))
                         .comment("Damage when the dragon lands next to you")
@@ -299,6 +311,17 @@ public final class DragonConfig {
                         .comment("0 = minimal, 1 = normal, 2 = lots")
                         .defineInRange("particleAmount", 1, 0, 2);
         CLIENT_SPEC = client.build();
+    }
+
+    /**
+     * fireballCount stood at 2 in every file up to 1.0.1 but did nothing, the dragon threw one
+     * fireball at a time. Those files get the 1 that matches it, once.
+     */
+    static void onLoad(ModConfigEvent.Loading e) {
+        if (e.getConfig().getSpec() != COMMON_SPEC || FILE_VERSION.get() > 0) return;
+        if (FIREBALL_COUNT.get() == 2) FIREBALL_COUNT.set(1);
+        FILE_VERSION.set(1);
+        COMMON_SPEC.save();
     }
 
     private static String key(String path) {

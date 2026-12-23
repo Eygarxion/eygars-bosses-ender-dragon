@@ -37,6 +37,7 @@ public final class EygarsEnderDragon {
                         CompletableFuture.runAsync(
                                 () -> Rig.get(DragonHitboxes.RIG, DragonHitboxes.ANIM_FILE)));
         ModRegistry.register(modBus);
+        modBus.addListener(DragonConfig::onLoad);
         container.registerConfig(ModConfig.Type.COMMON, DragonConfig.COMMON_SPEC);
         container.registerConfig(ModConfig.Type.CLIENT, DragonConfig.CLIENT_SPEC);
         NeoForge.EVENT_BUS.addListener(DragonCommands::register);

@@ -26,6 +26,7 @@ import org.joml.Vector3d;
 
 import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.cache.object.GeoBone;
+import software.bernie.geckolib.cache.texture.AutoGlowingTexture;
 import software.bernie.geckolib.renderer.GeoReplacedEntityRenderer;
 import software.bernie.geckolib.renderer.layer.AutoGlowingGeoLayer;
 import software.bernie.geckolib.util.Color;
@@ -48,6 +49,12 @@ public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, Drago
         super(ctx, new DragonGeoModel(), DragonAnimatable.INSTANCE);
         addRenderLayer(
                 new AutoGlowingGeoLayer<>(this) {
+                    @Override
+                    protected RenderType getRenderType(DragonAnimatable a, MultiBufferSource buf) {
+                        return GlowType.OF.apply(
+                                AutoGlowingTexture.getEmissiveResource(getTextureResource(a)));
+                    }
+
                     @Override
                     public void render(
                             PoseStack ps,

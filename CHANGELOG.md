@@ -12,6 +12,11 @@
 - Grabbing or pinning a rider takes them off the mount.
 - The breath stays visible when the dragon itself is out of view.
 - Head, breath, banking and legs move at the same speed at any frame rate. On a slow client the drawn breath fell behind the real one.
+- `fireballCount`, `clawReach` and `tailReach` work now. They were in the config file but did nothing. The defaults play exactly like before.
+  - `fireballCount` is the number of fireballs per shot. Its default is 1 now; a 2 left in the file by an older version is changed to 1 once, because the dragon always threw one.
+  - `clawReach` can be 4 to 18 and `tailReach` 8 to 36. Values outside that move to the nearest limit.
+- The eyes and wing veins are a bit brighter and no longer turn dark at a distance, so the dragon is easier to see against the End sky.
+- An Ender Dragon renamed with a name tag keeps the custom boss bar and shows its name on it.
 
 ## 1.0.1
 

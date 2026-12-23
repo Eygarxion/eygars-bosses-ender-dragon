@@ -40,6 +40,7 @@ The mod is needed on both the server and the clients.
 - Works alone or together with the other Eygar's Bosses mods (Ender Dragon, Wither, Elder Guardian) in any combination.
 - Do **not** install it together with the old combined *Return to New Bosses* mod: both replace the same boss. Since 1.0.1 NeoForge stops at startup and names the conflict instead of crashing.
 - Other mods that replace the Ender Dragon's AI or renderer are likely to conflict.
+- With *Dead Meridian* installed the dragon can't be reached in normal play, that mod closes the End. It can still be summoned with commands.
 
 ## Moving from Return to New Bosses
 
@@ -48,7 +49,7 @@ Back up the world and the `config` folder first.
 1. Remove `returntonewbosses-neoforge-1.21.1-*.jar` from `mods`.
 2. Add the Eygar's Bosses mods you want.
 3. The `ender_fire` block and the `ender_fireball` entity of the old mod are mapped to this mod automatically. A dragon saved by the old mod keeps its state (the `Rted*` save keys are read unchanged).
-4. Settings are read from `config/eygars_ender_dragon-common.toml` and `config/eygars_ender_dragon-client.toml` now. To keep changed values, copy the `general`, `movement`, `fire`, `melee` and `ultimate` sections from `config/returntonewbosses-common.toml` into the new file; the key names did not change. Unchanged values need nothing.
+4. Settings are read from `config/eygars_ender_dragon-common.toml` and `config/eygars_ender_dragon-client.toml` now. To keep changed values, copy the `general`, `movement`, `fire`, `melee` and `ultimate` sections from `config/returntonewbosses-common.toml` into the new file; the key names did not change. Unchanged values need nothing. Leave `fireballCount` out: it did nothing in the old mod and works here.
 5. The test commands moved from `/rted` and `/rtnb` to `/eygarsbosses dragon info | state <name> | action <name>`.
 
 When the world is opened for the first time, NeoForge notes that `returntonewbosses` is missing; this is expected.

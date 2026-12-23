@@ -149,6 +149,22 @@ public class DragonBrain {
         return (float) (Mth.atan2(-(to.x - from.x), to.z - from.z) * Mth.RAD_TO_DEG);
     }
 
+    /** How far the hits of the claws lie from the body, 1 is the animated paw itself. */
+    public static double clawStretch() {
+        return 1 + (DragonConfig.d(DragonConfig.CLAW_REACH, 9.0) - 9.0) / 7.6;
+    }
+
+    /** The same for the tail. */
+    public static double tailStretch() {
+        return 1 + (DragonConfig.d(DragonConfig.TAIL_REACH, 18.0) - 18.0) / 16.0;
+    }
+
+    /** Moves a point of the model away from the body, or closer to it. */
+    public static Vec3 stretched(EnderDragon d, Vec3 p, double k) {
+        if (k == 1) return p;
+        return new Vec3(d.getX() + (p.x - d.getX()) * k, p.y, d.getZ() + (p.z - d.getZ()) * k);
+    }
+
     private ServerLevel level() {
         return (ServerLevel) d.level();
     }
@@ -1162,14 +1178,15 @@ public class DragonBrain {
             }
         }
 
+        double tail = tailStretch();
         boolean behind =
                 (fwd < -2 || (fwd < 2 && Math.abs(side) > 5.5))
-                        && Math.abs(side) < 14
-                        && dist < 22
+                        && Math.abs(side) < 14 * tail
+                        && dist < 22 * tail
                         && tailStreak < 3;
         if (Math.abs(diff) < 30) tailStreak = 0;
         boolean needTurn = !behind && Math.abs(diff) > 12;
-        boolean needWalk = !behind && fwd > 8.0 && Math.abs(diff) < 60;
+        boolean needWalk = !behind && fwd > Math.min(8.0, clawFar() - 1.8) && Math.abs(diff) < 60;
         if (needTurn || needWalk) {
             if (state != DragonData.WALK) setState(DragonData.WALK);
             d.setYRot(Mth.approachDegrees(d.getYRot(), d.getYRot() + diff, needWalk ? 3.5f : 5.0f));
@@ -1184,13 +1201,21 @@ public class DragonBrain {
         }
     }
 
+    // The farthest a target may stand in front of the dragon to be clawed.
+    private static double clawFar() {
+        return DragonConfig.d(DragonConfig.CLAW_REACH, 9.0) + 0.8;
+    }
+
     private int chooseGroundAttack(double fwd, double side, double dist) {
         float r = d.getRandom().nextFloat();
+        double tail = tailStretch(), clawFar = clawFar();
 
-        if (fwd < 2.0 && fwd > -24 && Math.abs(side) < 14 && dist < 24) {
+        if (fwd < 2.0 && fwd > -24 * tail && Math.abs(side) < 14 * tail && dist < 24 * tail) {
             if (fwd < -2 || Math.abs(side) > 5.5) {
-                boolean slamReach = Math.hypot(fwd + 13.5, side + 1.5) < 13.0;
-                boolean whipReach = dist < 18 && Math.abs(side) < 12.5;
+                boolean slamReach = Math.hypot(fwd + 13.5 * tail, side + 1.5) < 13.0;
+                boolean whipReach =
+                        dist < DragonConfig.d(DragonConfig.TAIL_REACH, 18.0)
+                                && Math.abs(side) < 12.5 * tail;
                 if (slamReach && (!whipReach || r < 0.45f)) return DragonData.TAIL_SLAM;
                 if (whipReach) return DragonData.TAIL_WHIP;
             }
@@ -1199,11 +1224,10 @@ public class DragonBrain {
 
         if (fwd >= 9.0 && fwd <= 13.0 && Math.abs(side) <= 2.6) return DragonData.BITE;
 
-        if (fwd >= 5.0 && fwd <= 9.8 && Math.abs(side) <= 4.5) {
-            if (fwd >= 5.5 && fwd <= 8.6 && Math.abs(side - 1.3) <= 2.6 && r < 0.3f)
-                return DragonData.PIN;
+        if (fwd >= 5.5 && fwd <= 8.6 && Math.abs(side - 1.3) <= 2.6 && r < 0.3f)
+            return DragonData.PIN;
+        if (fwd >= Math.min(5.0, clawFar - 3.0) && fwd <= clawFar && Math.abs(side) <= 4.5)
             return side >= 0 ? DragonData.CLAW_R : DragonData.CLAW_L;
-        }
 
         if (fwd >= -1.0 && fwd < 5.0 && Math.abs(side) < 5.0) return DragonData.STOMP;
         return DragonData.NONE;
@@ -1280,6 +1304,7 @@ public class DragonBrain {
                             right ? DragonPoses.TRACK_CLAW_R : DragonPoses.TRACK_CLAW_L,
                             t,
                             2.3,
+                            clawStretch(),
                             (float) DragonConfig.d(DragonConfig.CLAW_DAMAGE, 23.0),
                             forward(d.getYRot() + (right ? -90 : 90))
                                     .scale(1.3)
@@ -1295,6 +1320,7 @@ public class DragonBrain {
                                     DragonPoses.TRACK_BITE,
                                     t,
                                     2.3,
+                                    1,
                                     (float) DragonConfig.d(DragonConfig.BITE_DAMAGE, 27.0),
                                     Vec3.ZERO);
                     if (v != null
@@ -1333,7 +1359,7 @@ public class DragonBrain {
             case DragonData.TAIL_SLAM -> {
                 if (t == 6) sound(SoundEvents.ENDER_DRAGON_GROWL, 4f, 0.9f);
                 if (t == T_SLAM_HIT) {
-                    Vec3 tail = track(DragonPoses.TRACK_SLAM, t);
+                    Vec3 tail = stretched(d, track(DragonPoses.TRACK_SLAM, t), tailStretch());
                     Vec3 c = new Vec3(tail.x, d.getY(), tail.z);
                     sound(SoundEvents.GENERIC_EXPLODE.value(), 4f, 0.4f);
                     sound(SoundEvents.ANVIL_LAND, 2f, 0.3f);
@@ -1371,15 +1397,17 @@ public class DragonBrain {
         return best;
     }
 
-    private LivingEntity sweepHit(float[][] tr, int t, double radiusBlocks, float dmg, Vec3 push) {
+    private LivingEntity sweepHit(
+            float[][] tr, int t, double radiusBlocks, double stretch, float dmg, Vec3 push) {
         Vec3 a = track(tr, t - 1), b = track(tr, t);
         double r = radiusBlocks * sf();
-        AABB box = new AABB(a, b).inflate(r + 2);
+        AABB box = new AABB(stretched(d, a, stretch), stretched(d, b, stretch)).inflate(r + 2);
+        if (stretch > 1) box = box.minmax(new AABB(a, b).inflate(r + 2));
         LivingEntity first = null;
         for (LivingEntity le :
                 d.level().getEntitiesOfClass(LivingEntity.class, box, this::hittable)) {
             if (hitThisAction.contains(le.getId())) continue;
-            if (segBoxDist(a, b, le.getBoundingBox()) > r) continue;
+            if (!swept(a, b, stretch, r, le.getBoundingBox())) continue;
             hitThisAction.add(le.getId());
             le.invulnerableTime = 0;
             le.hurt(d.damageSources().mobAttack(d), dmg);
@@ -1390,6 +1418,23 @@ public class DragonBrain {
             if (first == null) first = le;
         }
         return first;
+    }
+
+    // Beyond the limb the whole way out to the reach counts, not only its end.
+    private boolean swept(Vec3 a, Vec3 b, double stretch, double r, AABB bb) {
+        int n = 0;
+        if (stretch > 1)
+            n =
+                    (int)
+                            Math.ceil(
+                                    Math.max(a.distanceTo(d.position()), b.distanceTo(d.position()))
+                                            * (stretch - 1)
+                                            / r);
+        for (int i = 0; i <= n; i++) {
+            double k = n == 0 ? stretch : 1 + (stretch - 1) * i / n;
+            if (segBoxDist(stretched(d, a, k), stretched(d, b, k), bb) <= r) return true;
+        }
+        return false;
     }
 
     private void holdAt(LivingEntity v, Vec3 p) {
@@ -1558,6 +1603,8 @@ public class DragonBrain {
         };
     }
 
+    static final float FAN = 7 * Mth.DEG_TO_RAD;
+
     private void shootFireball() {
         if (target == null) return;
         Vec3 m = mouth();
@@ -1566,10 +1613,15 @@ public class DragonBrain {
         double flight = aim.distanceTo(m) / spd;
         aim = aim.add(target.getDeltaMovement().scale(flight * 0.8));
         Vec3 dir = aim.subtract(m).normalize().scale(spd);
-        EnderFireballEntity fb = new EnderFireballEntity(d.level(), d, dir);
-        fb.setPos(m.x, m.y - 0.5, m.z);
-        fb.setDeltaMovement(dir);
-        d.level().addFreshEntity(fb);
+        // The first one goes at the target, the others fly left and right of it.
+        int count = DragonConfig.i(DragonConfig.FIREBALL_COUNT, 1);
+        for (int i = 0; i < count; i++) {
+            Vec3 to = i == 0 ? dir : dir.yRot((i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * FAN);
+            EnderFireballEntity fb = new EnderFireballEntity(d.level(), d, to);
+            fb.setPos(m.x, m.y - 0.5, m.z);
+            fb.setDeltaMovement(to);
+            d.level().addFreshEntity(fb);
+        }
         sound(SoundEvents.ENDER_DRAGON_SHOOT, 6f, 0.8f + d.getRandom().nextFloat() * 0.15f);
     }
 
@@ -1751,6 +1803,7 @@ public class DragonBrain {
                     tr,
                     t,
                     2.4,
+                    tailStretch(),
                     (float) DragonConfig.d(DragonConfig.TAIL_DAMAGE, 20.0),
                     dir.scale(kb).add(0, 0.85, 0));
         }

@@ -40,6 +40,7 @@ Mod hem sunucuda hem istemcilerde kurulu olmalıdır.
 - Tek başına veya diğer Eygar's Bosses modlarıyla (Ender Dragon, Wither, Elder Guardian) her birleşimde çalışır.
 - Eski birleşik *Return to New Bosses* moduyla **birlikte kurmayın**: ikisi de aynı bossu değiştirir. 1.0.1 sürümünden beri NeoForge çökmek yerine açılışta durur ve çakışmayı gösterir.
 - Ender Ejderhası'nın yapay zekâsını veya çizimini değiştiren başka modlar büyük olasılıkla çakışır.
+- *Dead Meridian* kuruluyken ejderhaya normal oynanışta ulaşılamaz, o mod End'i kapatır. Komutla yine çağrılabilir.
 
 ## Return to New Bosses'tan geçiş
 
@@ -48,7 +49,7 @@ Mod hem sunucuda hem istemcilerde kurulu olmalıdır.
 1. `returntonewbosses-neoforge-1.21.1-*.jar` dosyasını `mods` klasöründen kaldırın.
 2. İstediğiniz Eygar's Bosses modlarını ekleyin.
 3. Eski moddaki `ender_fire` bloğu ve `ender_fireball` varlığı bu moda otomatik eşlenir. Eski modla kaydedilmiş bir ejderha durumunu korur (`Rted*` kayıt anahtarları aynen okunur).
-4. Ayarlar artık `config/eygars_ender_dragon-common.toml` ve `config/eygars_ender_dragon-client.toml` dosyasından okunur. Değiştirdiğiniz değerleri korumak için `config/returntonewbosses-common.toml` dosyasındaki `general`, `movement`, `fire`, `melee` ve `ultimate` bölümlerini yeni dosyaya kopyalayın; anahtar adları değişmedi. Değiştirilmemiş değerler için bir şey yapmanız gerekmez.
+4. Ayarlar artık `config/eygars_ender_dragon-common.toml` ve `config/eygars_ender_dragon-client.toml` dosyasından okunur. Değiştirdiğiniz değerleri korumak için `config/returntonewbosses-common.toml` dosyasındaki `general`, `movement`, `fire`, `melee` ve `ultimate` bölümlerini yeni dosyaya kopyalayın; anahtar adları değişmedi. Değiştirilmemiş değerler için bir şey yapmanız gerekmez. `fireballCount` değerini kopyalamayın: eski modda etkisizdi, burada çalışıyor.
 5. Test komutları `/rted` ve `/rtnb` yerine artık `/eygarsbosses dragon info | state <name> | action <name>` altındadır.
 
 Dünya ilk açıldığında NeoForge `returntonewbosses` modunun eksik olduğunu bildirir; bu beklenen bir durumdur.
