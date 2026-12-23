@@ -7,15 +7,21 @@ It is one of three standalone Eygar's Bosses mods; it needs none of the others.
 
 [Türkçe](README.tr.md) · [Changelog](CHANGELOG.md)
 
+## In-game Screenshot
+
+<p align="center"><img src="docs/screenshot.png" width="800" alt="The Ender Dragon flying over the End island with its claw spires in the background"></p>
+<p align="center"><em>The Ender Dragon soaring above the redesigned End island.<br>Taken with a shader pack, which is not part of the mod.</em></p>
+
 ## Features
 
 - 640 health (configurable), a four-legged, two-winged dragon with its own animated model and moving hitboxes.
 - A rebuilt main End island: arena, nest and 16 claw spires (new Ends only); end crystals heal from much farther away.
 - Sleeps beside the exit portal until a player comes near, then wakes up and roars.
-- Air attacks: targeted breath, strafing runs, fireball volleys. Ground phases: claws, bites, grabs, stomps, tail strikes, pinning.
+- Glowing eyes and wing veins that stand out against the End sky.
+- Air attacks: targeted breath, strafing runs, fireballs (1 to 8 per shot, configurable). Ground phases: claws, bites, grabs, stomps, tail strikes, pinning. The reach of claws and tail is configurable.
 - A once-per-life ultimate breath that only the obsidian pillars block.
 - Respawning with end crystals works as in vanilla; the corpse burns away with its own effect.
-- Its own boss bar (with warning marks at low health), camera shake and particles.
+- Its own boss bar (with warning marks at low health), also for a dragon renamed with a name tag; camera shake and particles.
 
 Only the Ender Dragon is changed. Without the other Eygar's Bosses mods the other bosses and their structures stay vanilla.
 

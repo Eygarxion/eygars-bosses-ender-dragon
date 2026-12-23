@@ -7,15 +7,21 @@ Minecraft 1.21.1 için vanilla Ender Ejderhası'nı oyun sonu boss savaşına d�
 
 [English](README.md) · [Değişiklikler](CHANGELOG.md)
 
+## Oyun İçi Görüntü
+
+<p align="center"><img src="docs/screenshot.png" width="800" alt="Arkasında pençe kuleleriyle End adasının üstünde uçan Ender Ejderhası"></p>
+<p align="center"><em>Yeniden tasarlanan End adasının üstünde süzülen Ender Ejderhası.<br>Görüntü bir gölgelendirici paketiyle çekildi; paket moda dahil değildir.</em></p>
+
 ## Özellikler
 
 - 640 can (ayarlanabilir), kendi hareketli modeli ve hitboxları olan dört bacaklı, iki kanatlı bir ejderha.
 - Yeniden tasarlanmış ana End adası: arena, yuva ve 16 pençe kulesi (yalnızca yeni End boyutları); End kristalleri çok daha uzaktan iyileştirir.
 - Bir oyuncu yaklaşana kadar çıkış portalının yanında uyur, sonra uyanıp kükrer.
-- Hava saldırıları: hedefli nefes, alçak geçişler, ateş topu yağmuru. Kara evreleri: pençe, ısırık, kapma, ezme, kuyruk darbesi, pençe altında tutma.
+- End göğünün önünde seçilen parlak gözler ve kanat damarları.
+- Hava saldırıları: hedefli nefes, alçak geçişler, ateş topları (atış başına 1–8, ayarlanabilir). Kara evreleri: pençe, ısırık, kapma, ezme, kuyruk darbesi, pençe altında tutma. Pençe ve kuyruğun erişimi ayarlanabilir.
 - Her hayatta bir kez kullanılan ve yalnızca obsidyen kulelerin durdurduğu ulti nefesi.
 - End kristalleriyle yeniden çağırma vanilla gibi çalışır; ceset kendine özgü bir efektle yanarak yok olur.
-- Kendi boss barı (düşük canda uyarı işaretleriyle), kamera sarsıntısı ve parçacıklar.
+- Kendi boss barı (düşük canda uyarı işaretleriyle); isim etiketiyle adlandırılan ejderhada da çalışır. Kamera sarsıntısı ve parçacıklar.
 
 Yalnızca Ender Ejderhası değişir. Diğer Eygar's Bosses modları kurulu değilse diğer bosslar ve yapıları vanilla kalır.
 
