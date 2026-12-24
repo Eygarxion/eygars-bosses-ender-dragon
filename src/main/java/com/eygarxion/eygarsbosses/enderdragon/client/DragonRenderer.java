@@ -37,6 +37,7 @@ import java.util.Map;
 public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, DragonAnimatable> {
     static final ResourceLocation BEAM_TEX =
             EygarsEnderDragon.id("textures/entity/breath_beam.png");
+    static final WingSkin SKIN = new WingSkin();
     private final EnderDragonRenderer vanilla;
 
     public static final Map<Integer, Vec3[]> MOUTH = new HashMap<>();
@@ -79,6 +80,29 @@ public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, Drago
     @Override
     protected float getDeathMaxRotation(DragonAnimatable animatable) {
         return 0f;
+    }
+
+    @Override
+    public void renderRecursively(
+            PoseStack ps,
+            DragonAnimatable a,
+            GeoBone bone,
+            RenderType type,
+            MultiBufferSource buf,
+            VertexConsumer vc,
+            boolean again,
+            float pt,
+            int light,
+            int overlay,
+            int color) {
+        if (bone.getParent() == null) SKIN.draw(ps.last(), vc, light, overlay, color);
+        super.renderRecursively(ps, a, bone, type, buf, vc, again, pt, light, overlay, color);
+    }
+
+    @Override
+    public void renderCubesOfBone(
+            PoseStack ps, GeoBone bone, VertexConsumer vc, int light, int overlay, int color) {
+        if (!WingSkin.covers(bone)) super.renderCubesOfBone(ps, bone, vc, light, overlay, color);
     }
 
     @Override

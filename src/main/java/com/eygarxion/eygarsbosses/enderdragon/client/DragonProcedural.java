@@ -72,6 +72,7 @@ public final class DragonProcedural {
         // how far the ground moves the feet, the joints of the tail and the wings right now
         final float[] foot = new float[4], wing = new float[2];
         final Vec3[] brace = new Vec3[4], tail = new Vec3[TAIL.length + 1];
+        final float[] air = new float[2], span = {Float.NaN, Float.NaN};
 
         Smooth() {
             Arrays.fill(brace, Vec3.ZERO);
@@ -112,10 +113,12 @@ public final class DragonProcedural {
         boolean bend = alive && DragonConfig.cb(DragonConfig.OBSTACLE_BENDING, true);
         drapeTail(c, sm, bend);
         liftWings(c, sm, bend);
+        airOnWings(c, sm, st);
         strike(c, sm, d, act, time);
         captureMouth(c, d);
         burn(c, model, d, pt);
         nanGuard(model, sm);
+        DragonRenderer.SKIN.stretch(c, sm.air);
         // GeckoLib leaves a bone alone in the next frame when somebody else has moved it. What we
         // added here would then pile up on every bone that the running clip has no keys for.
         for (GeoBone b : model.getAnimationProcessor().getRegisteredBones()) b.resetStateChanges();
@@ -771,5 +774,20 @@ public final class DragonProcedural {
             if (b != null && solid(c.level, c.world(c.pivot(b)))) return true;
         }
         return false;
+    }
+
+    /** The skin bulges against the beat of the wings, and a little from the air that carries it. */
+    static void airOnWings(Ctx c, Smooth sm, int st) {
+        for (int i = 0; i < 2; i++) {
+            String side = i == 0 ? "_r" : "_l";
+            GeoBone hand = c.bone("wing_hand" + side), root = c.bone("wing" + side);
+            if (hand == null || root == null) return;
+            float high = c.pivot(hand).y - c.pivot(root).y;
+            float beat = sm.step < 0.01f || Float.isNaN(sm.span[i]) ? 0 : high - sm.span[i];
+            sm.span[i] = high;
+            if (sm.step < 0.01f) continue;
+            float want = -beat * 60 / sm.step / 18 + (DragonData.flying(st) ? 0.35f : 0);
+            sm.air[i] += (Mth.clamp(want, -1, 1) - sm.air[i]) * ease(0.15f, sm);
+        }
     }
 }
