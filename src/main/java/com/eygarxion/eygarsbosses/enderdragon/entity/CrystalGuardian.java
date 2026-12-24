@@ -99,6 +99,8 @@ public class CrystalGuardian extends Monster implements GeoEntity {
     private int presses, pressTimer, overVoid;
     private boolean sneaking;
     private Vec3 carryDir = Vec3.ZERO;
+    private Vec3 goal = Vec3.ZERO, spot = Vec3.ZERO;
+    private int wedged;
 
     /** Only for drawing: how far the body leans into a turn and up or down. */
     public float lean, leanO, pitch, pitchO;
@@ -138,6 +140,8 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         g.dragon = dragon.getUUID();
         g.setPersistenceRequired();
         g.moveTo(at.x, at.y + 0.6, at.z, breaker.getYRot() + 180, 0);
+        // the claws of a spire are too close together for it, and some have a cage as well
+        g.noPhysics = true;
         g.turnTo(breaker.position(), 180);
         g.readConfig(true);
         level.addFreshEntity(g);
@@ -224,9 +228,14 @@ public class CrystalGuardian extends Monster implements GeoEntity {
             discard();
             return;
         }
+        if (mode() != SPAWN && noPhysics) {
+            rise();
+            return;
+        }
         switch (mode()) {
             case SPAWN -> {
-                steer(position().add(0, modeTicks < 12 ? 1.2 : 0.3, 0), 0.16, 0.2);
+                // shoots up over the claws while it is still curled up
+                steer(position().add(0, 3, 0), modeTicks < 12 ? 0.55 : 0.1, 0.3);
                 if (t != null) turnTo(t.position(), 8);
                 if (modeTicks == 15) {
                     voice(SoundEvents.PHANTOM_DEATH, 5f, 0.45f);
@@ -239,6 +248,25 @@ public class CrystalGuardian extends Monster implements GeoEntity {
             case CARRY -> carry(sl);
             default -> circle(t);
         }
+        if (tickCount % 10 == 0) checkWedged();
+    }
+
+    /** Hangs between blocks instead of getting where it wants to be. */
+    private void checkWedged() {
+        boolean still = spot.distanceToSqr(position()) < 1;
+        wedged = still && goal.distanceToSqr(position()) > 16 ? wedged + 1 : 0;
+        spot = position();
+        if (wedged < 3) return;
+        wedged = 0;
+        if (mode() == CARRY) letGo();
+        noPhysics = true;
+    }
+
+    private void rise() {
+        steer(position().add(0, 3, 0), 0.4, 0.2);
+        if (!level().noCollision(this, getBoundingBox().inflate(1.5, 0.5, 1.5))) return;
+        noPhysics = false;
+        breakOff(15);
     }
 
     /** The guardians belong to the fight: no dragon, no guardians. */
@@ -534,6 +562,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
     }
 
     private void steer(Vec3 to, double speed, double grip, double climb) {
+        goal = to;
         Vec3 d = to.subtract(position());
         double len = d.length();
         Vec3 want = len < 1e-3 ? Vec3.ZERO : d.scale(Math.min(speed, len) / len);
@@ -541,15 +570,28 @@ public class CrystalGuardian extends Monster implements GeoEntity {
             Vec3 flat = d.multiply(1, 0, 1);
             flat = flat.lengthSqr() < 1e-6 ? Vec3.ZERO : flat.normalize().scale(speed);
             want = new Vec3(flat.x, climb, flat.z);
-        } else if (mode() == FLY && len > 2) {
-            Vec3 c = getBoundingBox().getCenter(), dir = d.scale(1 / len);
-            if (!free(c, dir, 7)) {
-                Vec3 side = new Vec3(-dir.z, 0, dir.x).scale(orbitDir);
-                want = side.scale(speed * 0.6).add(0, speed * 0.7, 0);
-            }
+        } else if (mode() != SPAWN && !noPhysics && len > 4) {
+            want = around(d.scale(1 / len)).scale(speed);
         }
         if (horizontalCollision) want = want.add(0, 0.25, 0);
         setDeltaMovement(getDeltaMovement().lerp(want, grip));
+    }
+
+    /** Past what is in the way, or over it. */
+    private Vec3 around(Vec3 dir) {
+        if (open(dir)) return dir;
+        for (double up : new double[] {0.3, 1, 2.5})
+            for (float turn : new float[] {0.7f, -0.7f, 1.5f, -1.5f}) {
+                Vec3 v = dir.yRot(turn * orbitDir).add(0, up, 0).normalize();
+                if (open(v)) return v;
+            }
+        return new Vec3(0, 1, 0);
+    }
+
+    private boolean open(Vec3 dir) {
+        for (double far = 1.2; far < 5; far += 1.2)
+            if (!level().noCollision(this, getBoundingBox().move(dir.scale(far)))) return false;
+        return true;
     }
 
     private void turnTo(Vec3 p, float rate) {
@@ -618,6 +660,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
 
     @Override
     public void die(DamageSource src) {
+        noPhysics = false;
         ejectPassengers();
         super.die(src);
         voice(SoundEvents.GLASS_BREAK, 3f, 0.5f);
