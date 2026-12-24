@@ -21,6 +21,12 @@ public final class DragonData {
 
     public static EntityDataAccessor<Integer> DECAY;
 
+    /** Where the bite goes, only valid during BITE and GRAB. */
+    public static EntityDataAccessor<Vector3f> BITE_AT;
+
+    /** The dragon died in the air and hit the ground, that has its own death clip. */
+    public static EntityDataAccessor<Boolean> CRASHED;
+
     // The accessors are created in the static block of the entity mixin, so they are defined
     // by the entity class itself (NeoForge warns otherwise) and right after the vanilla ones.
     // Loading the entity class here makes sure they exist before anyone reads them.

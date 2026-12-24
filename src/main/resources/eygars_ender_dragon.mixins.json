@@ -12,6 +12,7 @@
     "EnderDragonPartMixin",
     "EnderManMixin",
     "EntityAccessor",
+    "PlayerMixin",
     "ProjectileMixin",
     "ProjectileUtilMixin",
     "SpikeFeatureMixin"

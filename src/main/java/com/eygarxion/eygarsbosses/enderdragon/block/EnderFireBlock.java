@@ -1,6 +1,7 @@
 package com.eygarxion.eygarsbosses.enderdragon.block;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
+import com.eygarxion.eygarsbosses.enderdragon.entity.CrystalGuardian;
 import com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry;
 import com.mojang.serialization.MapCodec;
 
@@ -11,11 +12,18 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.stats.Stats;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemUtils;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
@@ -25,7 +33,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -82,8 +92,8 @@ public class EnderFireBlock extends Block {
     protected void onPlace(
             BlockState state, Level level, BlockPos pos, BlockState old, boolean moving) {
         if (!level.isClientSide) {
-            int min = DragonConfig.i(DragonConfig.FIRE_LIFETIME_MIN, 100);
-            int max = Math.max(min, DragonConfig.i(DragonConfig.FIRE_LIFETIME_MAX, 160));
+            int min = DragonConfig.i(DragonConfig.FIRE_LIFETIME_MIN, 300);
+            int max = Math.max(min, DragonConfig.i(DragonConfig.FIRE_LIFETIME_MAX, 400));
             if (state.getValue(LONG)) {
                 min = DragonConfig.i(DragonConfig.ULT_FIRE_LIFETIME, 600);
                 max = min + min / 4;
@@ -99,15 +109,49 @@ public class EnderFireBlock extends Block {
         level.removeBlock(pos, false);
     }
 
+    // Only the fire of the ultimate dies out early here and there, normal fire burns its full time.
     @Override
     protected boolean isRandomlyTicking(BlockState state) {
-        return true;
+        return state.getValue(LONG);
     }
 
     @Override
     protected void randomTick(
             BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (!state.getValue(LONG) || random.nextInt(4) == 0) level.removeBlock(pos, false);
+        if (random.nextInt(4) == 0) level.removeBlock(pos, false);
+    }
+
+    /** One empty bottle takes one flame and becomes dragon's breath. */
+    @Override
+    protected ItemInteractionResult useItemOn(
+            ItemStack stack,
+            BlockState state,
+            Level level,
+            BlockPos pos,
+            Player player,
+            InteractionHand hand,
+            BlockHitResult hit) {
+        if (!stack.is(Items.GLASS_BOTTLE))
+            return super.useItemOn(stack, state, level, pos, player, hand, hit);
+        if (!level.isClientSide) {
+            level.removeBlock(pos, false);
+            level.playSound(
+                    null,
+                    player.getX(),
+                    player.getY(),
+                    player.getZ(),
+                    SoundEvents.BOTTLE_FILL_DRAGONBREATH,
+                    SoundSource.NEUTRAL,
+                    1.0f,
+                    1.0f);
+            level.gameEvent(player, GameEvent.FLUID_PICKUP, pos);
+            player.awardStat(Stats.ITEM_USED.get(Items.GLASS_BOTTLE));
+            player.setItemInHand(
+                    hand,
+                    ItemUtils.createFilledResult(
+                            stack, player, new ItemStack(Items.DRAGON_BREATH)));
+        }
+        return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }
 
     @Override
@@ -140,7 +184,9 @@ public class EnderFireBlock extends Block {
             item.hurt(level.damageSources().inFire(), 1.0f);
             return;
         }
-        if (!(entity instanceof LivingEntity le) || entity instanceof EnderDragon) return;
+        if (!(entity instanceof LivingEntity le)
+                || entity instanceof EnderDragon
+                || entity instanceof CrystalGuardian) return;
         if (entity.tickCount % 10 == 0) {
             le.hurt(
                     level.damageSources().dragonBreath(),

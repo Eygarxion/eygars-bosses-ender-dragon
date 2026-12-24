@@ -6,11 +6,14 @@ import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
+import com.eygarxion.eygarsbosses.enderdragon.entity.CrystalGuardian;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -23,6 +26,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraft.world.entity.boss.EnderDragonPart;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
 import net.minecraft.world.entity.player.Player;
@@ -51,6 +55,10 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
         DragonData.JET =
                 SynchedEntityData.defineId(EnderDragon.class, EntityDataSerializers.VECTOR3);
         DragonData.DECAY = SynchedEntityData.defineId(EnderDragon.class, EntityDataSerializers.INT);
+        DragonData.BITE_AT =
+                SynchedEntityData.defineId(EnderDragon.class, EntityDataSerializers.VECTOR3);
+        DragonData.CRASHED =
+                SynchedEntityData.defineId(EnderDragon.class, EntityDataSerializers.BOOLEAN);
     }
 
     @Unique private DragonBrain eygarsDragon$brain;
@@ -139,6 +147,8 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
         builder.define(DragonData.HELD, -1);
         builder.define(DragonData.DECAY, 0);
         builder.define(DragonData.JET, new Vector3f(0, DragonData.JET_NONE, 0));
+        builder.define(DragonData.BITE_AT, new Vector3f(0, DragonData.JET_NONE, 0));
+        builder.define(DragonData.CRASHED, false);
     }
 
     @Inject(method = "aiStep", at = @At("HEAD"), cancellable = true)
@@ -203,6 +213,7 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
             return;
         }
         float dmg = part == self.head ? amount : amount * 0.7f;
+        dmg *= (float) (1 - eygarsDragon$brain().resistance());
         if (dmg < 0.01f) {
             cir.setReturnValue(false);
             return;
@@ -216,6 +227,17 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
             }
         }
         cir.setReturnValue(true);
+    }
+
+    @Inject(method = "onCrystalDestroyed", at = @At("HEAD"))
+    private void eygarsDragon$guardian(
+            EndCrystal crystal, BlockPos pos, DamageSource src, CallbackInfo ci) {
+        if (!DragonConfig.enabled()
+                || !(this.level() instanceof ServerLevel level)
+                || !(src.getEntity() instanceof Player breaker)
+                || this.isDeadOrDying()
+                || eygarsDragon$brain().state() == DragonData.DEATH_FALL) return;
+        CrystalGuardian.awaken(level, crystal.position(), breaker, (EnderDragon) (Object) this);
     }
 
     @Inject(method = "tickDeath", at = @At("HEAD"), cancellable = true)
@@ -272,5 +294,15 @@ public abstract class EnderDragonMixin extends Mob implements DragonAccess {
             constant = @org.spongepowered.asm.mixin.injection.Constant(doubleValue = 32.0))
     private double eygarsDragon$crystalRange(double r) {
         return DragonConfig.enabled() ? DragonConfig.d(DragonConfig.CRYSTAL_RANGE, 160.0) : r;
+    }
+
+    // Vanilla adds one point every 10 ticks, no matter how many players there are.
+    @org.spongepowered.asm.mixin.injection.ModifyConstant(
+            method = "checkCrystals",
+            constant = @org.spongepowered.asm.mixin.injection.Constant(floatValue = 1.0f))
+    private float eygarsDragon$crystalHeal(float heal) {
+        return DragonConfig.enabled() && !this.level().isClientSide
+                ? eygarsDragon$brain().crystalHeal() * 0.5f
+                : heal;
     }
 }

@@ -56,6 +56,7 @@ public final class DragonAnimatable implements GeoReplacedEntity {
             WALK = loop("walk"),
             DEATH_FALL = loop("death_fall"),
             DEATH = hold("death"),
+            DEATH_CRASH = hold("death_crash"),
             ULT_RISE =
                     RawAnimation.begin()
                             .thenPlay("animation.ender_dragon.ult_rise")
@@ -157,6 +158,8 @@ public final class DragonAnimatable implements GeoReplacedEntity {
         } else {
             s.getController().setAnimationSpeed(1.0);
         }
+        if (st == DragonData.DEATH && d.getEntityData().get(DragonData.CRASHED))
+            return s.setAndContinue(DEATH_CRASH);
         return s.setAndContinue(STATE_ANIMS[Math.max(0, Math.min(STATE_ANIMS.length - 1, st))]);
     }
 

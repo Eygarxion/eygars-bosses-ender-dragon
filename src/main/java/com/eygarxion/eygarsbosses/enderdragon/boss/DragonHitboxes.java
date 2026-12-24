@@ -4,6 +4,7 @@ import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.rig.AnimObserver;
 import com.eygarxion.eygarsbosses.enderdragon.rig.HitShape;
 import com.eygarxion.eygarsbosses.enderdragon.rig.HitShapeHolder;
+import com.eygarxion.eygarsbosses.enderdragon.rig.NeckStrike;
 import com.eygarxion.eygarsbosses.enderdragon.rig.Rig;
 import com.eygarxion.eygarsbosses.enderdragon.rig.RigWorld;
 
@@ -72,6 +73,8 @@ public final class DragonHitboxes {
         s("tail_slam", ONCE)
     };
 
+    private static final Seq DEATH_CRASH = s("death_crash", HOLD);
+
     private final EnderDragon d;
     private Rig.Pose pose;
     private final RigWorld world = new RigWorld();
@@ -82,6 +85,8 @@ public final class DragonHitboxes {
     private float aimYaw, aimPitch, bank, climb, lastYaw = Float.NaN;
     private int[] aimBones, bankTail;
     private int bHead = -1, bBody, bNeck2, bWingR, bWingL;
+    private NeckStrike strike;
+    private final float[] strikeAt = new float[3];
 
     public DragonHitboxes(EnderDragon d) {
         this.d = d;
@@ -125,7 +130,14 @@ public final class DragonHitboxes {
         return true;
     }
 
-    static final double MOVE_BLEND = 6 / 20.0, ACTION_BLEND = 3 / 20.0;
+    /** How far the neck follows the bite target, t is the time in the clip in seconds. */
+    public static float strikeWeight(int action, float t) {
+        return action == DragonData.BITE
+                ? NeckStrike.biteWeight(t)
+                : action == DragonData.GRAB ? NeckStrike.grabWeight(t) : 0;
+    }
+
+    public static final double MOVE_BLEND = 6 / 20.0, ACTION_BLEND = 3 / 20.0;
 
     private void applySeen(Rig r, AnimObserver.Layer l) {
         if (l == null) return;
@@ -144,6 +156,7 @@ public final class DragonHitboxes {
         if (r == null || r.parts.length != PARTS) return false;
         if (pose == null) {
             pose = r.newPose();
+            strike = new NeckStrike(r);
             bHead = r.bone("head");
             bBody = r.bone("body");
             bNeck2 = r.bone("neck2");
@@ -207,11 +220,27 @@ public final class DragonHitboxes {
             applySeen(r, seen.move());
             if (acting && seen.action() != null) applySeen(r, seen.action());
         } else {
-            apply(r, pose, MOVE[st], Math.max(0.0, moveT + pt * lastSpeed / 20.0 - MOVE_BLEND));
+            Seq move =
+                    st == DragonData.DEATH && d.getEntityData().get(DragonData.CRASHED)
+                            ? DEATH_CRASH
+                            : MOVE[st];
+            apply(r, pose, move, Math.max(0.0, moveT + pt * lastSpeed / 20.0 - MOVE_BLEND));
             if (acting) apply(r, pose, ACTION[act], Math.max(0.0, actT + pt / 20.0 - ACTION_BLEND));
         }
         pose.fk();
         procedural(st, act, newTick);
+        float bite = acting ? strikeWeight(act, (float) (actT + pt / 20.0 - ACTION_BLEND)) : 0;
+        if (bite > 0) {
+            Vector3f at = d.getEntityData().get(DragonData.BITE_AT);
+            world.set(
+                    Mth.lerp(pt, d.xo, d.getX()),
+                    Mth.lerp(pt, d.yo, d.getY()),
+                    Mth.lerp(pt, d.zo, d.getZ()),
+                    d.getYRot(),
+                    DragonConfig.scale() / 16.0);
+            world.model(at.x, at.y, at.z, strikeAt);
+            strike.apply(pose, strikeAt, bite);
+        }
         world.set(
                 Mth.lerp(pt, d.xo, d.getX()),
                 Mth.lerp(pt, d.yo, d.getY()),

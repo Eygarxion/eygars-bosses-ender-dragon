@@ -5,6 +5,9 @@ import com.eygarxion.eygarsbosses.enderdragon.EygarsEnderDragon;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
+import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
+import com.eygarxion.eygarsbosses.enderdragon.rig.NeckStrike;
+import com.eygarxion.eygarsbosses.enderdragon.rig.Rig;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
@@ -53,6 +56,10 @@ public final class DragonProcedural {
         // and must not make the head or the breath slower on a slow client.
         float step, lastTime = Float.NaN;
         Vec3 jet;
+        int action = Integer.MIN_VALUE;
+        float actionStart;
+        Rig.Pose pose;
+        NeckStrike strike;
     }
 
     static final Map<Integer, Smooth> SMOOTH = new HashMap<>();
@@ -133,9 +140,57 @@ public final class DragonProcedural {
             GeoBone root = c.bone("root");
             if (root != null) root.setPosY(sm.drop);
         }
+        strike(c, sm, d, act, time);
         captureMouth(c, d);
         burn(c, model, d, pt);
         nanGuard(model, sm);
+    }
+
+    static final String[] CARRY = {"root", "body", "chest"};
+
+    /** Same neck as in {@link DragonHitboxes}, on the bones that are drawn. */
+    static void strike(Ctx c, Smooth sm, EnderDragon d, int act, float time) {
+        int packed = d.getEntityData().get(DragonData.ACTION);
+        if (packed != sm.action) {
+            sm.action = packed;
+            sm.actionStart = time;
+        }
+        if (d.dragonDeathTime > 0) return;
+        float t = (time - sm.actionStart) / 20f - (float) DragonHitboxes.ACTION_BLEND;
+        float w = DragonHitboxes.strikeWeight(act, t);
+        if (w <= 0) return;
+        if (sm.strike == null) {
+            Rig rig = Rig.get(DragonHitboxes.RIG, DragonHitboxes.ANIM_FILE);
+            if (rig == null) return;
+            sm.pose = rig.newPose();
+            sm.strike = new NeckStrike(rig);
+        }
+        Rig rig = sm.pose.rig;
+        for (String n : CARRY) copy(c.bone(n), sm.pose, rig.bone(n));
+        for (int b : sm.strike.bones()) copy(c.bone(rig.boneName(b)), sm.pose, b);
+        sm.pose.fk();
+        Vector3f at = d.getEntityData().get(DragonData.BITE_AT);
+        Vector3f m = c.model(new Vec3(at.x, at.y, at.z)).mul(16f);
+        sm.strike.apply(sm.pose, new float[] {m.x, m.y, m.z}, w);
+        for (int b : sm.strike.bones()) {
+            GeoBone g = c.bone(rig.boneName(b));
+            if (g == null) continue;
+            g.setRotX(sm.pose.rot[b * 3]);
+            g.setRotY(sm.pose.rot[b * 3 + 1]);
+        }
+    }
+
+    private static void copy(GeoBone g, Rig.Pose p, int b) {
+        if (g == null || b < 0) return;
+        p.rot[b * 3] = g.getRotX();
+        p.rot[b * 3 + 1] = g.getRotY();
+        p.rot[b * 3 + 2] = g.getRotZ();
+        p.pos[b * 3] = g.getPosX();
+        p.pos[b * 3 + 1] = g.getPosY();
+        p.pos[b * 3 + 2] = g.getPosZ();
+        p.scl[b * 3] = g.getScaleX();
+        p.scl[b * 3 + 1] = g.getScaleY();
+        p.scl[b * 3 + 2] = g.getScaleZ();
     }
 
     static float ease(float k, Smooth sm) {
@@ -170,7 +225,7 @@ public final class DragonProcedural {
         return true;
     }
 
-    static final int BURN_START = 100, BURN_TICKS = 240;
+    static final int BURN_START = DragonAccess.BURN_START, BURN_TICKS = DragonAccess.BURN_TICKS;
 
     public static final Map<Integer, List<Vec3>> BURNING = new HashMap<>();
 
@@ -364,7 +419,7 @@ public final class DragonProcedural {
     }
 
     static void blink(Ctx c, int st, EnderDragon d) {
-        if (st == DragonData.SLEEP || d.dragonDeathTime > 60) return;
+        if (st == DragonData.SLEEP || st == DragonData.DEATH || d.dragonDeathTime > 0) return;
         int period = 70 + Math.floorMod(d.getId() * 31, 50);
         int t = d.tickCount % period;
         if (t < 3) {

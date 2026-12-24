@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.1.0
+
+### The fight grows with the players
+
+- Every player on the main End island makes the dragon stronger, depending on the armour they wear: 25 more max health without armour, 200 in full netherite, up to twice that for better modded armour. Each of them also takes up to 8% off the damage it receives, 60% at most.
+- Somebody who joins late counts too. The dragon keeps its share of health, so the fight gets longer but nothing is healed.
+- Dying, leaving or taking armour off does not weaken it again. The count starts over when the dragon goes back to sleep.
+- End crystals give back 4 health a second for every player on the island. It was 2 a second, no matter how many played. The ultimate's extra healing now needs crystals that are still standing.
+- All of it can be changed or turned off in the new `party` section of the config.
+
+### Crystal guardians
+
+- Destroying an end crystal during the fight frees a crystal guardian, a small wyvern that goes for the player who did it. Up to four can be alive at once.
+- It dives with its talons, bites from the front, and sometimes picks its target up and carries it towards the edge of the island. Tapping sneak six times or hurting it enough breaks the grip, and the player can hit it while hanging there.
+- The guardians fall apart when the dragon dies. Their health, damage, number and the grab are in the new `guardian` section.
+
+### Dragon
+
+- The bite goes at the target. The head came down on a fixed spot before, often behind a player who stood close. The aim is fixed shortly before the jaws close, so it can still be dodged.
+- New bite and shake animations: the neck bends in one even curve instead of folding.
+- The legs hang loose while the dragon hovers and breathes, they stood on thin air before.
+- New death: the dragon crashes, its head hits the ground and bounces once, the eyes close slowly, and the body starts to burn three seconds later. A dragon killed on the ground has its own version.
+- Works with *PlayerRevive*: a downed player is no longer hunted, bitten, grabbed or pinned, the dragon turns to somebody else. Fire and shock waves still reach them, as far as PlayerRevive's own settings allow it.
+
+### Purple fire
+
+- Burns 15 to 20 seconds instead of 5 to 8 and no longer goes out early. Configs with the old default values are moved to the new ones, changed values stay.
+- An empty bottle used on it becomes dragon's breath. The flame goes out.
+
+### End island (new Ends only)
+
+- The claw spires are thicker, with roots at the foot and claws around the crystal. They are also built this way when the dragon is summoned again on an island from an earlier version of this mod.
+- New: a ruined gate and an avenue of columns at the arrival point, the skeleton of an older dragon, remains of the arena wall, tusks around the nest, crags and terraces on the outer ring, more floating islets, layered cliffs.
+
 ## 1.0.2
 
 - Respawning the dragon in an End from before this mod no longer builds the claw spires over the old island. The vanilla pillars are used there.

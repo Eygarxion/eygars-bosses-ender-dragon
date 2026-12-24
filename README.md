@@ -14,8 +14,9 @@ It is one of three standalone Eygar's Bosses mods; it needs none of the others.
 
 ## Features
 
-- 640 health (configurable), a four-legged, two-winged dragon with its own animated model and moving hitboxes.
-- A rebuilt main End island: arena, nest and 16 claw spires (new Ends only); end crystals heal from much farther away.
+- 640 health and more for every player who joins, depending on their armour (configurable). A four-legged, two-winged dragon with its own animated model and moving hitboxes.
+- A rebuilt main End island: arena, nest, 16 claw spires, a ruined gate and the bones of an older dragon (new Ends only). End crystals heal from much farther away, and faster the more players there are.
+- Crystal guardians: whoever destroys an end crystal gets a small wyvern after them that may carry them off the island.
 - Sleeps beside the exit portal until a player comes near, then wakes up and roars.
 - Glowing eyes and wing veins that stand out against the End sky.
 - Air attacks: targeted breath, strafing runs, fireballs (1 to 8 per shot, configurable). Ground phases: claws, bites, grabs, stomps, tail strikes, pinning. The reach of claws and tail is configurable.
@@ -47,6 +48,7 @@ The mod is needed on both the server and the clients.
 - Do **not** install it together with the old combined *Return to New Bosses* mod: both replace the same boss. Since 1.0.1 NeoForge stops at startup and names the conflict instead of crashing.
 - Other mods that replace the Ender Dragon's AI or renderer are likely to conflict.
 - With *Dead Meridian* installed the dragon can't be reached in normal play, that mod closes the End. It can still be summoned with commands.
+- *PlayerRevive*: downed players are not targeted.
 
 ## Moving from Return to New Bosses
 
@@ -63,7 +65,7 @@ Structures that were already generated stay as they were; new terrain is generat
 
 ## Settings
 
-All gameplay values (health, damage, ranges, the ultimate) are in `config/eygars_ender_dragon-common.toml`. In game: *Mods* → *Eygar's Bosses - Ender Dragon* → *Config* (English and Turkish).
+All gameplay values (health, scaling with players, guardians, damage, ranges, the ultimate) are in `config/eygars_ender_dragon-common.toml`. In game: *Mods* → *Eygar's Bosses - Ender Dragon* → *Config* (English and Turkish).
 
 ## Commands
 

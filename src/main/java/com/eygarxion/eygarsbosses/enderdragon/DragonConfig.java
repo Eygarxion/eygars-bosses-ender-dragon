@@ -16,6 +16,17 @@ public final class DragonConfig {
     public static final ModConfigSpec.DoubleValue CRYSTAL_RANGE;
     public static final ModConfigSpec.DoubleValue MAX_HEALTH;
     public static final ModConfigSpec.DoubleValue WAKE_RADIUS;
+    public static final ModConfigSpec.BooleanValue PARTY_SCALING;
+    public static final ModConfigSpec.DoubleValue PARTY_HEALTH_MIN;
+    public static final ModConfigSpec.DoubleValue PARTY_HEALTH_FULL;
+    public static final ModConfigSpec.DoubleValue PARTY_RESISTANCE;
+    public static final ModConfigSpec.DoubleValue PARTY_RESISTANCE_MAX;
+    public static final ModConfigSpec.DoubleValue CRYSTAL_HEAL;
+    public static final ModConfigSpec.BooleanValue GUARDIAN_ENABLED;
+    public static final ModConfigSpec.IntValue GUARDIAN_LIMIT;
+    public static final ModConfigSpec.DoubleValue GUARDIAN_HEALTH;
+    public static final ModConfigSpec.DoubleValue GUARDIAN_DAMAGE;
+    public static final ModConfigSpec.BooleanValue GUARDIAN_GRAB;
     public static final ModConfigSpec.BooleanValue TARGET_CREATIVE;
     public static final ModConfigSpec.BooleanValue SLEEP_ON_FIRST_FIGHT;
     public static final ModConfigSpec.DoubleValue FLY_SPEED;
@@ -116,7 +127,67 @@ public final class DragonConfig {
         FILE_VERSION =
                 common.translation(key("general.fileVersion"))
                         .comment("Set by the mod, please leave it alone")
-                        .defineInRange("fileVersion", 0, 0, 1);
+                        .defineInRange("fileVersion", 0, 0, 2);
+        common.pop();
+        common.translation(key("party")).push("party");
+        PARTY_SCALING =
+                common.translation(key("party.enabled"))
+                        .comment(
+                                "The dragon gets stronger with every player who fights it on the"
+                                        + " main End island and with the armour they wear")
+                        .define("enabled", true);
+        PARTY_HEALTH_MIN =
+                common.translation(key("party.healthUnarmoured"))
+                        .comment("Max health added by a player without armour")
+                        .defineInRange("healthUnarmoured", 25.0, 0.0, 10000.0);
+        PARTY_HEALTH_FULL =
+                common.translation(key("party.healthArmoured"))
+                        .comment(
+                                "Max health added by a player in full netherite. Better modded"
+                                        + " armour adds up to twice as much")
+                        .defineInRange("healthArmoured", 200.0, 0.0, 10000.0);
+        PARTY_RESISTANCE =
+                common.translation(key("party.resistance"))
+                        .comment(
+                                "Share of the damage the dragon shrugs off for every player in"
+                                        + " full netherite (0.08 = 8%). Less armour, less of it")
+                        .defineInRange("resistance", 0.08, 0.0, 1.0);
+        PARTY_RESISTANCE_MAX =
+                common.translation(key("party.resistanceMax"))
+                        .comment("The most damage the dragon can shrug off, however many fight it")
+                        .defineInRange("resistanceMax", 0.6, 0.0, 0.95);
+        CRYSTAL_HEAL =
+                common.translation(key("party.crystalHeal"))
+                        .comment(
+                                "Health an end crystal gives back in a second, for every player"
+                                        + " on the island")
+                        .defineInRange("crystalHeal", 4.0, 0.0, 1000.0);
+        common.pop();
+        common.translation(key("guardian")).push("guardian");
+        GUARDIAN_ENABLED =
+                common.translation(key("guardian.enabled"))
+                        .comment(
+                                "A crystal guardian comes for the player who destroys an end"
+                                        + " crystal during the dragon fight")
+                        .define("enabled", true);
+        GUARDIAN_LIMIT =
+                common.translation(key("guardian.limit"))
+                        .comment("The most crystal guardians alive at once")
+                        .defineInRange("limit", 4, 1, 32);
+        GUARDIAN_HEALTH =
+                common.translation(key("guardian.health"))
+                        .comment("Max health of a crystal guardian")
+                        .defineInRange("health", 80.0, 1.0, 1024.0);
+        GUARDIAN_DAMAGE =
+                common.translation(key("guardian.damage"))
+                        .comment("Damage of its bite and claws")
+                        .defineInRange("damage", 9.0, 0.0, 200.0);
+        GUARDIAN_GRAB =
+                common.translation(key("guardian.grab"))
+                        .comment(
+                                "It may pick its target up and carry it off the island. Sneaking"
+                                        + " several times or hitting it breaks the grip")
+                        .define("grab", true);
         common.pop();
         common.translation(key("movement")).push("movement");
         FLY_SPEED =
@@ -164,11 +235,11 @@ public final class DragonConfig {
         FIRE_LIFETIME_MIN =
                 common.translation(key("fire.fireLifetimeMin"))
                         .comment("Purple fire burns at least this many ticks")
-                        .defineInRange("fireLifetimeMin", 100, 10, 2400);
+                        .defineInRange("fireLifetimeMin", 300, 10, 2400);
         FIRE_LIFETIME_MAX =
                 common.translation(key("fire.fireLifetimeMax"))
                         .comment("Purple fire burns at most this many ticks")
-                        .defineInRange("fireLifetimeMax", 160, 10, 2400);
+                        .defineInRange("fireLifetimeMax", 400, 10, 2400);
         FIRE_DAMAGE =
                 common.translation(key("fire.fireDamage"))
                         .comment("Damage per hit while standing in purple fire")
@@ -314,13 +385,18 @@ public final class DragonConfig {
     }
 
     /**
-     * fireballCount stood at 2 in every file up to 1.0.1 but did nothing, the dragon threw one
-     * fireball at a time. Those files get the 1 that matches it, once.
+     * Defaults that changed between versions. A file keeps its own numbers, only the ones nobody
+     * touched move on. fireballCount stood at 2 up to 1.0.1 but did nothing, the dragon threw one
+     * at a time, so those files get the 1 that matches it.
      */
     static void onLoad(ModConfigEvent.Loading e) {
-        if (e.getConfig().getSpec() != COMMON_SPEC || FILE_VERSION.get() > 0) return;
-        if (FIREBALL_COUNT.get() == 2) FIREBALL_COUNT.set(1);
-        FILE_VERSION.set(1);
+        if (e.getConfig().getSpec() != COMMON_SPEC || FILE_VERSION.get() > 1) return;
+        if (FILE_VERSION.get() < 1 && FIREBALL_COUNT.get() == 2) FIREBALL_COUNT.set(1);
+        if (FIRE_LIFETIME_MIN.get() == 100 && FIRE_LIFETIME_MAX.get() == 160) {
+            FIRE_LIFETIME_MIN.set(300);
+            FIRE_LIFETIME_MAX.set(400);
+        }
+        FILE_VERSION.set(2);
         COMMON_SPEC.save();
     }
 

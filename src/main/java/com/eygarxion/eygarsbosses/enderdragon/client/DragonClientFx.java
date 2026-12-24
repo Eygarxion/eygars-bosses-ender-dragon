@@ -2,6 +2,7 @@ package com.eygarxion.eygarsbosses.enderdragon.client;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.block.EnderFireBlock;
+import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonPoses;
@@ -100,6 +101,7 @@ public final class DragonClientFx {
                 me.fallDistance = 0;
             }
         }
+        if (d.dragonDeathTime > 0) headHit(d);
         Track tr = TRACK.computeIfAbsent(d.getId(), k -> new Track());
         int sp = d.getEntityData().get(DragonData.STATE),
                 ap = d.getEntityData().get(DragonData.ACTION);
@@ -321,6 +323,29 @@ public final class DragonClientFx {
             }
             default -> {}
         }
+    }
+
+    /** The head drops onto the ground and bounces once. */
+    static void headHit(EnderDragon d) {
+        int at =
+                d.getEntityData().get(DragonData.CRASHED)
+                        ? DragonAccess.HEAD_HIT_CRASH
+                        : DragonAccess.HEAD_HIT_STAND;
+        int t = DragonAccess.deathTicks(d);
+        boolean first = t == at, second = t == at + 11;
+        if (!first && !second) return;
+        local(d, SoundEvents.GENERIC_EXPLODE.value(), first ? 2.2f : 0.9f, first ? 0.45f : 0.6f);
+        if (first) local(d, SoundEvents.RAVAGER_STEP, 3f, 0.4f);
+        shakeAt(d, first ? 0.7f : 0.25f);
+        Vec3[] m = DragonRenderer.MOUTH.get(d.getId());
+        Vec3 c = m == null ? d.position() : m[0].subtract(m[1].scale(2));
+        double gy = DragonBrain.groundAt(d.level(), c.x, c.z, c.y + 2);
+        if (!Double.isNaN(gy))
+            dustBurst(
+                    d.level(),
+                    new Vec3(c.x, gy, c.z),
+                    2.4 * DragonConfig.scale() / 1.6,
+                    first ? 46 : 16);
     }
 
     static void local(EnderDragon d, SoundEvent ev, float vol, float pitch) {

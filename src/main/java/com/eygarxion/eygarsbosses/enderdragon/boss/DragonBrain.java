@@ -2,9 +2,12 @@ package com.eygarxion.eygarsbosses.enderdragon.boss;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.block.EnderFireBlock;
+import com.eygarxion.eygarsbosses.enderdragon.compat.Downed;
+import com.eygarxion.eygarsbosses.enderdragon.entity.CrystalGuardian;
 import com.eygarxion.eygarsbosses.enderdragon.entity.EnderFireballEntity;
 import com.eygarxion.eygarsbosses.enderdragon.mixin.EnderDragonAccessor;
 import com.eygarxion.eygarsbosses.enderdragon.mixin.EnderDragonPartAccessor;
+import com.eygarxion.eygarsbosses.enderdragon.rig.NeckStrike;
 import com.eygarxion.eygarsbosses.enderdragon.world.EndIsland;
 
 import net.minecraft.core.BlockPos;
@@ -60,7 +63,7 @@ public class DragonBrain {
     static final int TAKEOFF_LIFT = 13, TAKEOFF_SLAM = 15;
     static final int T_CLAW_A = 11, T_CLAW_B = 15;
     static final int T_PIN = 60, T_PIN_HIT = 16, T_PIN_RELEASE = 46;
-    static final int T_BITE = 26, T_BITE_A = 10, T_BITE_B = 13;
+    static final int T_BITE = 33, T_BITE_LOCK = 10, T_BITE_A = 13, T_BITE_B = 15;
     static final int T_GRAB = 64, T_GRAB_THROW = 52;
     static final int T_TAIL_A = 13, T_TAIL_B = 23;
     static final int T_SLAM = 44, T_SLAM_HIT = 21;
@@ -88,7 +91,7 @@ public class DragonBrain {
     private Vec3 sleepAnchor;
     private float sleepYaw;
 
-    private int waypointTicks, approachTicks, tailStreak;
+    private int waypointTicks, approachTicks, tailStreak, biteStreak;
     private boolean returningHome;
     private int aloneTicks;
     private long lastPlayerTime = -1;
@@ -96,6 +99,10 @@ public class DragonBrain {
     private int spitsLeft, spitDelay;
     private Vec3 strafeA, strafeB;
     private int strafePhase;
+
+    private Vec3 biteAt;
+    private final PartyPower party = new PartyPower();
+    private int partyTick, playersHere;
 
     private LivingEntity held;
     private Vec3 heldVel = Vec3.ZERO;
@@ -170,6 +177,11 @@ public class DragonBrain {
     }
 
     private void setState(int s) {
+        if (s == DragonData.SLEEP) {
+            party.clear();
+            applyParty();
+        }
+        partyTick = 0;
         state = s;
         stateTicks = 0;
         stateSeq++;
@@ -232,7 +244,12 @@ public class DragonBrain {
                         Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z));
     }
 
+    /** Someone the dragon may go after. Downed players are left to their friends. */
     private boolean validTarget(LivingEntity e) {
+        return present(e) && !Downed.is(e);
+    }
+
+    private boolean present(LivingEntity e) {
         if (e == null || !e.isAlive() || e.level() != d.level()) return false;
         if (e instanceof Player p) {
             if (p.isSpectator()) return false;
@@ -242,10 +259,11 @@ public class DragonBrain {
         return e.distanceToSqr(d) < 220 * 220;
     }
 
-    // Spectators and creative players are left alone, as with the vanilla dragon.
+    // Spectators and creative players are left alone, as with the vanilla dragon. Downed players
+    // are not aimed at, but what sweeps over the ground still hits them.
     private boolean hittable(LivingEntity e) {
-        if (e instanceof EnderDragon) return false;
-        return e instanceof Player ? validTarget(e) : e.isAlive();
+        if (e instanceof EnderDragon || e instanceof CrystalGuardian) return false;
+        return e instanceof Player ? present(e) : e.isAlive();
     }
 
     private LivingEntity findTarget(double maxDist) {
@@ -271,16 +289,6 @@ public class DragonBrain {
         double s = DragonConfig.scale() / 1.6;
         d.noPhysics = true;
         d.setNoGravity(true);
-        var hp = d.getAttribute(Attributes.MAX_HEALTH);
-        // The max health in the config may have changed since this dragon was saved.
-        // Keep the same share of health instead of healing it to full.
-        double want = DragonConfig.d(DragonConfig.MAX_HEALTH, 640.0);
-        if (hp != null && hp.getBaseValue() != want) {
-            float frac = d.getHealth() / Math.max(1f, d.getMaxHealth());
-            hp.setBaseValue(want);
-            d.setHealth(savedState < 0 ? (float) want : (float) (want * frac));
-        }
-
         EndDragonFight fight = ((EnderDragonAccessor) d).eygarsDragon$getFight();
         boolean firstDragon = fight == null || !fight.hasPreviouslyKilledDragon();
 
@@ -291,6 +299,10 @@ public class DragonBrain {
                         && lastPlayerTime >= 0
                         && d.level().getGameTime() - lastPlayerTime > 600;
         if (abandoned) savedState = DragonData.SLEEP;
+        if (savedState == DragonData.SLEEP) party.clear();
+        // A dragon that was never saved starts with full health, any other keeps its share.
+        if (savedState < 0) d.setHealth(d.getMaxHealth());
+        applyParty();
         if (savedState == DragonData.SLEEP
                 || (savedState < 0
                         && firstDragon
@@ -304,6 +316,60 @@ public class DragonBrain {
         } else {
             setState(DragonData.FLY);
         }
+    }
+
+    /**
+     * Sets the max health from the config and the players who fight. The share of health stays the
+     * same, so somebody who joins late makes the rest of the fight longer but does not heal it.
+     */
+    private void applyParty() {
+        var hp = d.getAttribute(Attributes.MAX_HEALTH);
+        double want = DragonConfig.d(DragonConfig.MAX_HEALTH, 640.0) + partyHealth();
+        if (hp == null || Math.abs(hp.getBaseValue() - want) < 1e-3) return;
+        float frac = d.getHealth() / Math.max(1f, d.getMaxHealth());
+        hp.setBaseValue(want);
+        if (d.getHealth() > 0) d.setHealth(Math.max(1f, frac * d.getMaxHealth()));
+    }
+
+    private double partyHealth() {
+        return DragonConfig.b(DragonConfig.PARTY_SCALING, true) ? party.bonusHealth() : 0;
+    }
+
+    /** Share of every hit the dragon shrugs off. */
+    public double resistance() {
+        return DragonConfig.b(DragonConfig.PARTY_SCALING, true) ? party.resistance() : 0;
+    }
+
+    /** Players on the island right now, and players counted for the strength of the dragon. */
+    public int playersHere() {
+        return playersHere;
+    }
+
+    public int partySize() {
+        return party.size();
+    }
+
+    /** What one crystal gives back in a second. */
+    public float crystalHeal() {
+        return (float) DragonConfig.d(DragonConfig.CRYSTAL_HEAL, 4.0) * Math.max(1, playersHere);
+    }
+
+    private static final double ISLAND = 200;
+
+    private void countParty() {
+        if (--partyTick > 0) return;
+        partyTick = 20;
+        BlockPos o = origin();
+        boolean stronger = false;
+        int here = 0;
+        for (ServerPlayer p : level().players()) {
+            double dx = p.getX() - o.getX(), dz = p.getZ() - o.getZ();
+            if (!present(p) || dx * dx + dz * dz > ISLAND * ISLAND) continue;
+            here++;
+            if (state != DragonData.SLEEP) stronger |= party.see(p);
+        }
+        playersHere = here;
+        if (stronger) applyParty();
     }
 
     private void placeSleeping() {
@@ -403,6 +469,7 @@ public class DragonBrain {
         tag.putInt("RtedState", DragonData.ultimate(state) ? DragonData.FLY : state);
         tag.putBoolean("RtedUltUsed", ultUsed);
         tag.putLong("RtedLastPlayer", lastPlayerTime);
+        tag.put("EygarParty", party.save());
         if (sleepAnchor != null) {
             tag.putDouble("RtedNestX", sleepAnchor.x);
             tag.putDouble("RtedNestY", sleepAnchor.y);
@@ -414,6 +481,7 @@ public class DragonBrain {
     public void load(CompoundTag tag) {
         if (tag.contains("RtedState")) savedState = tag.getInt("RtedState");
         ultUsed = tag.getBoolean("RtedUltUsed");
+        party.load(tag, "EygarParty");
         if (tag.contains("RtedLastPlayer")) lastPlayerTime = tag.getLong("RtedLastPlayer");
         if (tag.contains("RtedNestX")) {
             sleepAnchor =
@@ -461,6 +529,7 @@ public class DragonBrain {
             updateParts();
             return;
         }
+        countParty();
         acc.eygarsDragon$checkCrystals();
 
         // A dragon saved in the middle of its ultimate leaves the crystals pointing at it. They
@@ -504,7 +573,7 @@ public class DragonBrain {
 
         boolean anyone = false;
         for (ServerPlayer p : level().players())
-            if (validTarget(p) && p.distanceToSqr(d) < 250 * 250) {
+            if (present(p) && p.distanceToSqr(d) < 250 * 250) {
                 anyone = true;
                 break;
             }
@@ -1153,6 +1222,9 @@ public class DragonBrain {
             int a = chooseGroundAttack(fwd, side, dist);
             boolean tailA = a == DragonData.TAIL_WHIP || a == DragonData.TAIL_SLAM;
             if (tailA && tailStreak >= 3) a = DragonData.NONE;
+            // After two bites it comes closer and uses something else.
+            if (a == DragonData.BITE && biteStreak >= 2) a = DragonData.NONE;
+            if (a != DragonData.NONE) biteStreak = a == DragonData.BITE ? biteStreak + 1 : 0;
             tailStreak =
                     tailA && a != DragonData.NONE
                             ? tailStreak + 1
@@ -1222,7 +1294,8 @@ public class DragonBrain {
         }
         if (Math.abs(side) > 6) return DragonData.NONE;
 
-        if (fwd >= 9.0 && fwd <= 13.0 && Math.abs(side) <= 2.6) return DragonData.BITE;
+        // Closer than this the neck would have to curl up to reach the ground, the claws do that.
+        if (fwd >= 11 && fwd <= 15 && Math.abs(side) <= 5) return DragonData.BITE;
 
         if (fwd >= 5.5 && fwd <= 8.6 && Math.abs(side - 1.3) <= 2.6 && r < 0.3f)
             return DragonData.PIN;
@@ -1312,31 +1385,7 @@ public class DragonBrain {
                                     .add(0, 0.45, 0));
                 if (t >= T_CLAW) setAction(DragonData.NONE);
             }
-            case DragonData.BITE -> {
-                if (t == T_BITE_A - 2) sound(SoundEvents.EVOKER_FANGS_ATTACK, 3f, 0.4f);
-                if (t >= T_BITE_A && t <= T_BITE_B) {
-                    LivingEntity v =
-                            sweepHit(
-                                    DragonPoses.TRACK_BITE,
-                                    t,
-                                    2.3,
-                                    1,
-                                    (float) DragonConfig.d(DragonConfig.BITE_DAMAGE, 27.0),
-                                    Vec3.ZERO);
-                    if (v != null
-                            && v.isAlive()
-                            && v.getBbHeight() < 3.5 * sf()
-                            && !(v instanceof EnderDragon)
-                            && d.getRandom().nextFloat() < 0.2f) {
-                        held = v;
-                        setAction(DragonData.GRAB);
-                        held = v;
-                        sound(SoundEvents.PLAYER_ATTACK_CRIT, 3f, 0.5f);
-                        return;
-                    }
-                }
-                if (t >= T_BITE) setAction(DragonData.NONE);
-            }
+            case DragonData.BITE -> tickBite(t);
             case DragonData.GRAB -> tickGrab(t);
             case DragonData.PIN -> tickPin(t);
             case DragonData.STOMP -> {
@@ -1449,16 +1498,110 @@ public class DragonBrain {
         v.fallDistance = 0;
     }
 
+    /** Where the jaws can get to, seen from the body. */
+    private Vec3 biteReach(LivingEntity e) {
+        double s = sf();
+        Vec3 fw = forward(d.getYRot()), rt = new Vec3(-fw.z, 0, fw.x);
+        Vec3 rel = e.position().add(0, e.getBbHeight() * 0.45, 0).subtract(d.position());
+        double f = Math.max(0.1, rel.dot(fw)), side = rel.dot(rt);
+        double ang = Mth.clamp(Math.atan2(side, f), -0.55, 0.55);
+        double dist = Mth.clamp(Math.sqrt(f * f + side * side), 8.0 * s, 14.5 * s);
+        double up = Mth.clamp(rel.y, 0.4 * s, 9.5 * s);
+        return d.position()
+                .add(fw.scale(Math.cos(ang) * dist))
+                .add(rt.scale(Math.sin(ang) * dist))
+                .add(0, up, 0);
+    }
+
+    private void tickBite(int t) {
+        if (t <= T_BITE_LOCK || biteAt == null) {
+            // The aim follows the target while the neck is drawn back and is fixed just before the
+            // jaws come down, so a fast player can still get out of the way.
+            if (target != null) {
+                turnTowards(target.position(), 5f);
+                giveRoom();
+                biteAt = biteReach(target);
+            } else if (biteAt == null || t <= 1) {
+                biteAt = d.position().add(forward(d.getYRot()).scale(12 * sf())).add(0, 1, 0);
+            }
+            d.getEntityData()
+                    .set(
+                            DragonData.BITE_AT,
+                            new Vector3f((float) biteAt.x, (float) biteAt.y, (float) biteAt.z));
+        }
+        if (t == T_BITE_A - 2) sound(SoundEvents.EVOKER_FANGS_ATTACK, 3f, 0.4f);
+        if (t >= T_BITE_A && t <= T_BITE_B) {
+            LivingEntity v = biteHit();
+            if (v != null
+                    && v.isAlive()
+                    && !Downed.is(v)
+                    && v.getBbHeight() < 3.5 * sf()
+                    && d.getRandom().nextFloat() < 0.2f) {
+                setAction(DragonData.GRAB);
+                held = v;
+                sound(SoundEvents.PLAYER_ATTACK_CRIT, 3f, 0.5f);
+                return;
+            }
+        }
+        if (t >= T_BITE) setAction(DragonData.NONE);
+    }
+
+    /** Shuffles back from somebody who stands right at its chest, there the neck can not bite. */
+    private void giveRoom() {
+        double s = sf();
+        Vec3 fw = forward(d.getYRot());
+        double gap = 11.5 * s - target.position().subtract(d.position()).dot(fw);
+        if (gap <= 0) return;
+        Vec3 p = d.position().subtract(fw.scale(Math.min(gap, 0.2 * s)));
+        Vec3 heel = p.subtract(fw.scale(4.5 * s));
+        double g = groundAt(d.level(), heel.x, heel.z, d.getY() + 2);
+        if (Double.isNaN(g) || Math.abs(g - d.getY()) > 1.6) return;
+        d.setPos(p.x, d.getY(), p.z);
+        followGround();
+    }
+
+    private LivingEntity biteHit() {
+        double r = 1.9 * sf();
+        Vec3 from = biteAt.subtract(forward(d.getYRot()).scale(sf())).add(0, 1.6 * sf(), 0);
+        LivingEntity first = null;
+        for (LivingEntity le :
+                d.level()
+                        .getEntitiesOfClass(
+                                LivingEntity.class,
+                                new AABB(from, biteAt).inflate(r + 1),
+                                this::hittable)) {
+            if (hitThisAction.contains(le.getId()) || Downed.is(le)) continue;
+            if (segBoxDist(from, biteAt, le.getBoundingBox()) > r) continue;
+            hitThisAction.add(le.getId());
+            le.invulnerableTime = 0;
+            le.hurt(
+                    d.damageSources().mobAttack(d),
+                    (float) DragonConfig.d(DragonConfig.BITE_DAMAGE, 27.0));
+            if (first == null || le == target) first = le;
+        }
+        return first;
+    }
+
+    /** The clip starts at the end of a bite straight ahead, the prey starts where it was bitten. */
+    private Vec3 grabPoint(int t) {
+        Vec3 p = track(DragonPoses.TRACK_GRAB, t);
+        double k = NeckStrike.grabWeight((t - 3) / 20f);
+        return biteAt == null || k <= 0 ? p : p.lerp(biteAt, k);
+    }
+
     private void tickGrab(int t) {
-        if (held == null || !held.isAlive() || held.level() != d.level()) {
+        if (held == null
+                || !held.isAlive()
+                || held.level() != d.level()
+                || (t > 1 && Downed.is(held))) {
             held = null;
             if (t > 4) {
                 setAction(DragonData.NONE);
             }
         }
         if (held != null) {
-            Vec3 m = track(DragonPoses.TRACK_GRAB, t);
-            Vec3 prev = track(DragonPoses.TRACK_GRAB, t - 1);
+            Vec3 m = grabPoint(t);
+            Vec3 prev = grabPoint(t - 1);
             if (t < T_GRAB_THROW) {
                 if (held instanceof ServerPlayer) {
                     held.fallDistance = 0;
@@ -1507,7 +1650,7 @@ public class DragonBrain {
                                     new AABB(paw, paw).inflate(r + 1, 4, r + 1),
                                     this::hittable)) {
                 double dd = le.position().subtract(paw).multiply(1, 0, 1).length();
-                if (dd < r && Math.abs(le.getY() - d.getY()) < 3 && dd < bd) {
+                if (dd < r && Math.abs(le.getY() - d.getY()) < 3 && dd < bd && !Downed.is(le)) {
                     bd = dd;
                     best = le;
                 }
@@ -1521,7 +1664,7 @@ public class DragonBrain {
             impactDamage(new Vec3(paw.x, d.getY(), paw.z), 5 * sf(), 3f, 0.8);
         }
         if (held != null && t > T_PIN_HIT && t < T_PIN_RELEASE) {
-            if (!held.isAlive() || held.level() != d.level()) {
+            if (!held.isAlive() || held.level() != d.level() || Downed.is(held)) {
                 held = null;
             } else {
                 Vec3 paw = track(DragonPoses.TRACK_PIN, t);
@@ -1851,11 +1994,14 @@ public class DragonBrain {
     private void linkCrystals(boolean on) {
         Vec3 chest = modelToWorld(d, new float[] {0f, 70f, -30f}, d.getYRot());
         BlockPos tgt = on ? BlockPos.containing(chest) : null;
+        boolean any = false;
         for (EndCrystal c :
                 d.level().getEntitiesOfClass(EndCrystal.class, d.getBoundingBox().inflate(200))) {
             c.setBeamTarget(tgt);
+            any = true;
         }
-        if (on && stateTicks % 10 == 0 && d.getHealth() < d.getMaxHealth()) d.heal(1.5f);
+        if (on && any && stateTicks % 10 == 0 && d.getHealth() < d.getMaxHealth())
+            d.heal(crystalHeal() * 0.5f);
     }
 
     private void tickUltRise() {
@@ -1997,6 +2143,7 @@ public class DragonBrain {
         if (!Double.isNaN(g) && ny <= g) {
             d.setPos(d.getX() + f.x, g, d.getZ() + f.z);
             sound(SoundEvents.GENERIC_EXPLODE.value(), 3f, 0.4f);
+            d.getEntityData().set(DragonData.CRASHED, true);
             setState(DragonData.DEATH);
             d.setHealth(0.0f);
         } else {

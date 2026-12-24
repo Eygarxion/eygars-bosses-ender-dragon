@@ -53,6 +53,7 @@ public class EnderFireballEntity extends AbstractHurtingProjectile {
         return super.canHitEntity(e)
                 && !(e instanceof EnderDragon)
                 && !(e instanceof EnderDragonPart)
+                && !(e instanceof CrystalGuardian)
                 && !(e instanceof EnderFireballEntity);
     }
 

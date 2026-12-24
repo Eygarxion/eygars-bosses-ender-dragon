@@ -94,8 +94,9 @@ public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, Drago
         if (burn(pt) > 0) return Color.ofRGBA(1f, 1f, 1f, 1f);
         EnderDragon e = this.currentEntity;
         int dt = e == null ? 0 : (int) DragonProcedural.deathClock(e, 0f);
-        if (e == null || dt <= 70) return super.getRenderColor(a, pt, light);
-        float k = Mth.clamp((dt + pt - 70) / 150f, 0f, 0.2f);
+        int from = DragonAccess.BURN_START - 45;
+        if (e == null || dt <= from) return super.getRenderColor(a, pt, light);
+        float k = Mth.clamp((dt + pt - from) / 150f, 0f, 0.2f);
         return Color.ofRGBA(1f - 0.62f * k, 1f - 0.68f * k, 1f - 0.55f * k, 1f);
     }
 
@@ -141,8 +142,9 @@ public class DragonRenderer extends GeoReplacedEntityRenderer<EnderDragon, Drago
             ps.popPose();
         }
 
-        if (e.dragonDeathTime > 0) {
-            float prog = (DragonAccess.deathTicks(e) + pt) / (float) DragonAccess.DEATH_TOTAL;
+        float clock = DragonProcedural.deathClock(e, pt) - DragonAccess.BURN_START;
+        if (clock > 0) {
+            float prog = clock / (DragonAccess.DEATH_TOTAL - DragonAccess.BURN_START);
             ps.pushPose();
             ps.translate(0, 30f / 16f * s, 0);
             ps.scale(s / 1.4f, s / 1.4f, s / 1.4f);

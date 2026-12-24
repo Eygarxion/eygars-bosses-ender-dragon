@@ -114,7 +114,11 @@ public final class DragonCommands {
                                         DragonData.ACTION_NAMES[b.action()],
                                         Math.round(d.getHealth()),
                                         Math.round(d.getMaxHealth()),
-                                        b.target() == null ? "-" : b.target().getName()),
+                                        b.target() == null ? "-" : b.target().getName(),
+                                        b.partySize(),
+                                        b.playersHere(),
+                                        Math.round(b.resistance() * 100),
+                                        b.crystalHeal()),
                         false);
         return 1;
     }

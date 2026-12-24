@@ -52,6 +52,8 @@ public final class EndIsland {
             case IslandShape.LODESTONE -> Blocks.LODESTONE.defaultBlockState();
             case IslandShape.PURPUR_BLOCK -> Blocks.PURPUR_BLOCK.defaultBlockState();
             case IslandShape.BLACKSTONE -> Blocks.BLACKSTONE.defaultBlockState();
+            case IslandShape.BRICK_SLAB -> Blocks.END_STONE_BRICK_SLAB.defaultBlockState();
+            case IslandShape.PURPUR_SLAB -> Blocks.PURPUR_SLAB.defaultBlockState();
             case IslandShape.END_ROD ->
                     Blocks.END_ROD.defaultBlockState().setValue(EndRodBlock.FACING, Direction.UP);
             default -> Blocks.AIR.defaultBlockState();
@@ -96,8 +98,9 @@ public final class EndIsland {
         double ground = i >= 0 ? IslandShape.spireGround(i) : 64;
         BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
         int[] top = IslandShape.spireTop(cx, cz);
-        for (int x = cx - 11; x <= cx + 11; x++) {
-            for (int z = cz - 11; z <= cz + 11; z++) {
+        int far = IslandShape.SPIRE_REACH;
+        for (int x = cx - far; x <= cx + far; x++) {
+            for (int z = cz - far; z <= cz + far; z++) {
                 for (int y = (int) ground - 9; y <= h + 12; y++) {
                     byte b = IslandShape.spireBlock(cx, cz, h, ground, x, y, z);
                     mp.set(x, y, z);

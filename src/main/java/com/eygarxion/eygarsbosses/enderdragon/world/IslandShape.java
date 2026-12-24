@@ -19,7 +19,9 @@ public final class IslandShape {
             END_ROD = 10,
             LODESTONE = 12,
             PURPUR_BLOCK = 13,
-            BLACKSTONE = 14;
+            BLACKSTONE = 14,
+            BRICK_SLAB = 16,
+            PURPUR_SLAB = 17;
 
     public static final int SPIKES = 16;
     public static final double SPIKE_RING = 95.0;
@@ -169,8 +171,32 @@ public final class IslandShape {
             }
         }
         h += crater(x, z);
+        if (r > 80) h += terraces(x, z, r, re);
 
         return h;
+    }
+
+    static final double[][] SPIRE_POS = new double[SPIKES][];
+
+    static {
+        for (int i = 0; i < SPIKES; i++) SPIRE_POS[i] = spirePos(i);
+    }
+
+    /**
+     * Steps and low cliffs on the outer ring. The ground under the spires and around the dais stays
+     * as it always was: the dragon's crystals and the arrival point of older worlds depend on it.
+     */
+    static double terraces(double x, double z, double r, double re) {
+        double open = smooth(80, 92, r) * smooth(re - 2, re - 12, r);
+        if (z > 40) open *= smooth(16, 26, Math.hypot(x - DAIS_X, (z - DAIS_Z) * 0.8));
+        if (open <= 0) return 0;
+        for (double[] c : SPIRE_POS) open *= smooth(9, 18, Math.hypot(x - c[0], z - c[1]));
+        double n = fbm(x * 0.62 + 90, z * 0.62 - 40, 131);
+        double up =
+                2.4 * smooth(0.50, 0.53, n)
+                        + 2.6 * smooth(0.60, 0.625, n)
+                        + 3.0 * smooth(0.69, 0.71, n);
+        return open * (up - 2.0 * smooth(0.36, 0.33, n));
     }
 
     static double nestEdge(double x, double z) {
@@ -239,17 +265,21 @@ public final class IslandShape {
         return best;
     }
 
-    static boolean crack(int x, int z) {
+    /** Distance to the next glowing crack in the arena floor. */
+    static double fissure(int x, int z) {
+        double best = 9;
         for (double[] c : CRACKS) {
-            if (x < Math.min(c[0], c[2]) - 4
-                    || x > Math.max(c[0], c[2]) + 4
-                    || z < Math.min(c[1], c[3]) - 4
-                    || z > Math.max(c[1], c[3]) + 4) continue;
+            if (x < Math.min(c[0], c[2]) - 5
+                    || x > Math.max(c[0], c[2]) + 5
+                    || z < Math.min(c[1], c[3]) - 5
+                    || z > Math.max(c[1], c[3]) + 5) continue;
             double wob = (vnoise(x * 0.45, z * 0.45, 79) - 0.5) * 4.0;
-            if (segDist(x + 0.5 + wob, z + 0.5 - wob, c[0], c[1], c[2], c[3], null) < 0.62)
-                return true;
+            best =
+                    Math.min(
+                            best,
+                            segDist(x + 0.5 + wob, z + 0.5 - wob, c[0], c[1], c[2], c[3], null));
         }
-        return false;
+        return best;
     }
 
     public static double bottom(double x, double z) {
@@ -258,7 +288,11 @@ public final class IslandShape {
         if (r >= re) return Double.MAX_VALUE;
         double k = 1 - r / re;
         double depth =
-                3 + 62 * Math.pow(k, 1.25) + (fbm(x * 1.3, z * 1.3, 21) - 0.5) * 14 * Math.sqrt(k);
+                3.5
+                        + 9 * smooth(0, 0.07, k)
+                        + 58 * Math.pow(k, 1.3)
+                        + (fbm(x * 1.3, z * 1.3, 21) - 0.5) * 16 * Math.sqrt(k)
+                        + 11 * Math.pow(Math.max(0, vnoise(x * 0.13, z * 0.13, 25) - 0.45), 1.0);
         return surface(x, z) - depth;
     }
 
@@ -322,17 +356,30 @@ public final class IslandShape {
     // runs on several threads, hence the ThreadLocal.
     private static final ThreadLocal<List<Tube>> NEAR = new ThreadLocal<>();
 
+    private static final ThreadLocal<int[]> NEAR_SPIRES = new ThreadLocal<>();
+
     public static void nearChunk(int x0, int z0) {
         List<Tube> near = new ArrayList<>();
         for (Tube t : DECOR)
-            if (t.maxX >= x0 && t.minX <= x0 + 16 && t.maxZ >= z0 && t.minZ <= z0 + 16)
-                near.add(t);
+            if (t.maxX >= x0 && t.minX <= x0 + 16 && t.maxZ >= z0 && t.minZ <= z0 + 16) near.add(t);
         NEAR.set(near);
+        NEAR_SPIRES.set(
+                java.util.stream.IntStream.range(0, SPIKES)
+                        .filter(
+                                i ->
+                                        Math.abs(x0 + 8 - SPIRE_C[i][0]) <= SPIRE_REACH + 8
+                                                && Math.abs(z0 + 8 - SPIRE_C[i][1])
+                                                        <= SPIRE_REACH + 8)
+                        .toArray());
+        IslandDecor.nearChunk(x0, z0);
     }
 
     public static void clearNear() {
         NEAR.remove();
+        NEAR_SPIRES.remove();
+        IslandDecor.clearNear();
     }
+
     static final List<double[]> ALTARS = new ArrayList<>();
 
     static double[] onRing(double r, double angDeg) {
@@ -473,9 +520,11 @@ public final class IslandShape {
     }
 
     public static byte anySpire(int x, int y, int z) {
-        for (int i = 0; i < SPIKES; i++) {
+        int[] near = NEAR_SPIRES.get();
+        for (int k = 0; k < (near != null ? near.length : SPIKES); k++) {
+            int i = near != null ? near[k] : k;
             int[] c = SPIRE_C[i];
-            if (Math.abs(x - c[0]) > 11 || Math.abs(z - c[1]) > 11) continue;
+            if (Math.abs(x - c[0]) > SPIRE_REACH || Math.abs(z - c[1]) > SPIRE_REACH) continue;
             byte b = spireBlock(c[0], c[1], SPIRE_H[i], SPIRE_G[i], x, y, z);
             if (b != AIR) return b;
         }
@@ -514,44 +563,79 @@ public final class IslandShape {
         return false;
     }
 
+    /** How far a spire reaches sideways from its centre, roots and thorns included. */
+    public static final int SPIRE_REACH = 15;
+
+    /** Height of the claws around the crystal above the top of the spire. */
+    private static final double CROWN = 5.5;
+
     public static byte spireBlock(int cx, int cz, int height, double ground, int x, int y, int z) {
         double t = (y - ground) / (height - ground);
-        if (t < -0.25 || t > 1.0) return AIR;
+        if (t < -0.25 || y > height + CROWN) return AIR;
         double len = Math.hypot(cx, cz);
         double inx = -cx / len, inz = -cz / len;
-        double bend = 3.0 * Math.pow(Math.max(0, t), 2.0);
+        double up = Math.min(1, Math.max(0, t));
+        double bend = 3.0 * Math.pow(up, 2.0);
         double ccx = cx + inx * bend, ccz = cz + inz * bend;
-        double rad =
-                1.6
-                        + 2.6 * Math.pow(1 - Math.max(0, t), 1.15)
-                        + 2.4 * Math.pow(1 - Math.max(0, t), 7);
         double dx = x + 0.5 - (ccx + 0.5), dz = z + 0.5 - (ccz + 0.5);
         double d = Math.hypot(dx, dz);
+        if (y >= height - 3) {
+            byte c = crown(cx, cz, height, dx, y, dz);
+            if (c != AIR) return c;
+        }
+        if (t > 1.0) return AIR;
 
         double ang = Math.atan2(dz, dx);
-        rad *= 1 + 0.08 * Math.sin(ang * 5 + y * 0.15);
+        double rad = 2.4 + 2.9 * Math.pow(1 - up, 1.1) + 2.6 * Math.pow(1 - up, 7);
+        rad *=
+                1
+                        + 0.08 * Math.sin(ang * 5 + y * 0.15)
+                        + 0.10 * (vnoise(ang * 2 + 20, y * 0.21, cx) - 0.5);
+        // Roots that grip the ground.
+        if (t < 0.2) {
+            double lobe = Math.max(0, Math.cos(ang * 5 + cx * 0.7));
+            rad += 5.2 * Math.pow(1 - Math.max(0, t) / 0.2, 2.2) * lobe * lobe * lobe;
+        }
         if (d <= rad) {
-            double helix = (ang - t * Math.PI * 5) % (Math.PI * 2 / 3);
+            double helix = (ang - up * Math.PI * 5) % (Math.PI * 2 / 3);
             if (helix < 0) helix += Math.PI * 2 / 3;
-            if (d > rad - 1.3 && helix < 0.22) return CRYING;
+            if (d > rad - 1.5 && helix < 0.24) return CRYING;
             return hash3(x, y, z, 77) < 0.015 ? CRYING : OBSIDIAN;
         }
 
         for (int k = 0; k < 3; k++) {
             double ta = k * 2.094 + cx * 0.1;
-            double t0 = 0.45 + 0.12 * k;
+            double t0 = 0.42 + 0.13 * k;
             double ay = ground + (height - ground) * t0;
-            for (int s = 0; s <= 5; s++) {
-                double u = s / 5.0;
-                double rr = 2.8 + u * 4.0;
+            if (d > 12 || y < ay - 3 || y > ay + 9) continue;
+            for (int s = 0; s <= 14; s++) {
+                double u = s / 14.0;
+                double rr = 3.4 + u * 5.4;
                 double px = ccx + Math.cos(ta) * rr,
                         pz = ccz + Math.sin(ta) * rr,
-                        py = ay + u * u * 5.5;
-                double tr = 1.15 * (1 - u) + 0.35;
+                        py = ay + u * u * 7.0;
+                double tr = 1.6 * (1 - u) + 0.65;
                 if (Math.pow(x + 0.5 - (px + 0.5), 2)
                                 + Math.pow(y - py, 2)
                                 + Math.pow(z + 0.5 - (pz + 0.5), 2)
-                        <= tr * tr) return OBSIDIAN;
+                        <= tr * tr) return u > 0.85 ? CRYING : OBSIDIAN;
+            }
+        }
+        return AIR;
+    }
+
+    /** Four claws that close around the crystal without covering it. */
+    private static byte crown(int cx, int cz, int height, double dx, int y, double dz) {
+        for (int k = 0; k < 4; k++) {
+            // turned so that a gap faces the arena
+            double a = Math.atan2(-cz, -cx) + Math.PI / 4 + k * Math.PI / 2;
+            for (int s = 0; s <= 16; s++) {
+                double u = s / 16.0;
+                double rr = 2.4 + 2.3 * Math.sin(Math.PI * Math.min(1, u * 0.86 + 0.08));
+                double px = Math.cos(a) * rr, pz = Math.sin(a) * rr;
+                double py = height - 2.5 + u * (CROWN + 2.2), tr = 0.65 * Math.pow(1 - u, 2) + 0.7;
+                double ex = dx - px, ez = dz - pz, ey = y - py;
+                if (ex * ex + ey * ey + ez * ez <= tr * tr) return u > 0.8 ? CRYING : OBSIDIAN;
             }
         }
         return AIR;
@@ -574,6 +658,15 @@ public final class IslandShape {
         byte b = AIR;
         if (bot < 1e8 && y >= bot && y <= ty) {
             b = END_STONE;
+            if (y < ty - 2) {
+                // Dark layers in the cliffs, thicker towards the bottom of the island.
+                double layer =
+                        y + 3.2 * vnoise(x * 0.07, z * 0.07, 27) + vnoise(x * 0.3, z * 0.3, 28);
+                int m = Math.floorMod((int) Math.floor(layer), 11);
+                if (m == 0) b = BLACKSTONE;
+                else if (y < bot + 3 && fbm(x * 1.3, z * 1.3, 35) > 0.74) b = AMETHYST;
+                else if (y < bot + 2 && fbm(x * 1.1, z * 1.1, 29) > 0.68) b = OBSIDIAN;
+            }
 
             if (y == ty && r < 70 && r > 9 && fbm(x * 1.7, z * 1.7, 31) > 0.72)
                 b = hash(x, z, 9) < 0.3 ? CRYING : OBSIDIAN;
@@ -592,7 +685,11 @@ public final class IslandShape {
                     b = hash(x, z, 91) < 0.22 ? OBSIDIAN : BLACKSTONE;
                 else if (bu > 0 && hash(x, z, 92) < 0.25 + bu * 1.2)
                     b = bu > 0.55 && hash(x, z, 93) < 0.3 ? OBSIDIAN : BLACKSTONE;
-                if (r > 16 && crack(x, z)) b = CRYING;
+                if (r > 16) {
+                    double k = fissure(x, z);
+                    if (k < 0.62) b = CRYING;
+                    else if (k < 1.7 && hash(x, z, 94) < 0.75) b = BLACKSTONE;
+                }
             }
         }
 
@@ -616,6 +713,13 @@ public final class IslandShape {
         if (y == ty && b != AIR) {
             double wear = fbm(x * 0.16 + 9, z * 0.16 - 4, 61);
             double redge = 13.5 + (vnoise(x * 0.4, z * 0.4, 62) - 0.5) * 5;
+            if (r > 14 && r < 21 && wear > 0.42) {
+                // Eight worn rays and a ring around the portal.
+                double a = Math.atan2(z + 0.5, x + 0.5) / (Math.PI / 4);
+                double off = Math.abs(a - Math.rint(a)) * r * Math.PI / 4;
+                if (off < 0.9 && r < 19) b = hash(x, z, 69) < 0.3 ? CRYING : OBSIDIAN;
+                else if (r > 18.6 && r < 20.2 && hash(x, z, 70) < 0.8) b = PURPUR_BLOCK;
+            }
             if (r > 4.5 && r < redge) {
                 if (wear > 0.47)
                     b =
@@ -649,22 +753,23 @@ public final class IslandShape {
                     break;
                 }
             }
+            if (b == AIR && y <= ty + 30) b = IslandDecor.block(x, y, z, ty);
         }
         return b;
     }
 
-    static final double[][] ISLETS = new double[9][];
+    static final double[][] ISLETS = new double[15][];
 
     static {
         for (int k = 0; k < ISLETS.length; k++) {
-            double a = Math.toRadians(k * 40 + 17 + (hash(k, 3, 71) - 0.5) * 16);
+            double a = Math.toRadians(k * 24 + 9 + (hash(k, 3, 71) - 0.5) * 16);
             double rr = 147 + hash(k, 5, 72) * 6;
             ISLETS[k] =
                     new double[] {
                         Math.cos(a) * rr,
                         52 + hash(k, 7, 73) * 34,
                         Math.sin(a) * rr,
-                        4.5 + hash(k, 9, 74) * 4.0
+                        2.4 + Math.pow(hash(k, 9, 74), 1.6) * 7.0
                     };
         }
     }
@@ -686,6 +791,10 @@ public final class IslandShape {
             }
         }
         return AIR;
+    }
+
+    static {
+        IslandDecor.build();
     }
 
     static final int[] ALTAR_Y = new int[6];

@@ -2,6 +2,7 @@ package com.eygarxion.eygarsbosses.enderdragon.registry;
 
 import com.eygarxion.eygarsbosses.enderdragon.EygarsEnderDragon;
 import com.eygarxion.eygarsbosses.enderdragon.block.EnderFireBlock;
+import com.eygarxion.eygarsbosses.enderdragon.entity.CrystalGuardian;
 import com.eygarxion.eygarsbosses.enderdragon.entity.EnderFireballEntity;
 import com.eygarxion.eygarsbosses.enderdragon.world.DragonArenaFeature;
 
@@ -17,6 +18,7 @@ import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConf
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -67,6 +69,20 @@ public final class ModRegistry {
                                             .updateInterval(1)
                                             .build("ender_fireball"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<CrystalGuardian>>
+            CRYSTAL_GUARDIAN =
+                    ENTITIES.register(
+                            "crystal_guardian",
+                            () ->
+                                    EntityType.Builder.<CrystalGuardian>of(
+                                                    CrystalGuardian::new, MobCategory.MONSTER)
+                                            .sized(1.9f, 1.9f)
+                                            .eyeHeight(1.7f)
+                                            .fireImmune()
+                                            .clientTrackingRange(10)
+                                            .updateInterval(1)
+                                            .build("crystal_guardian"));
+
     public static void register(IEventBus modBus) {
         // Blocks and entities saved under the old returntonewbosses namespace load as ours.
         BLOCKS.addAlias(
@@ -74,6 +90,9 @@ public final class ModRegistry {
         ENTITIES.addAlias(
                 EygarsEnderDragon.legacyId("ender_fireball"),
                 EygarsEnderDragon.id("ender_fireball"));
+        modBus.addListener(
+                (EntityAttributeCreationEvent e) ->
+                        e.put(CRYSTAL_GUARDIAN.get(), CrystalGuardian.attributes().build()));
         BLOCKS.register(modBus);
         ENTITIES.register(modBus);
         PARTICLES.register(modBus);

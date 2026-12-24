@@ -34,6 +34,7 @@ public final class ClientInit {
     private static void renderers(EntityRenderersEvent.RegisterRenderers e) {
         e.registerEntityRenderer(EntityType.ENDER_DRAGON, DragonRenderer::new);
         e.registerEntityRenderer(ModRegistry.ENDER_FIREBALL.get(), EnderFireballRenderer::new);
+        e.registerEntityRenderer(ModRegistry.CRYSTAL_GUARDIAN.get(), GuardianRenderer::new);
     }
 
     private static void particles(RegisterParticleProvidersEvent e) {

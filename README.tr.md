@@ -14,8 +14,9 @@ Minecraft 1.21.1 için vanilla Ender Ejderhası'nı oyun sonu boss savaşına d�
 
 ## Özellikler
 
-- 640 can (ayarlanabilir), kendi hareketli modeli ve hitboxları olan dört bacaklı, iki kanatlı bir ejderha.
-- Yeniden tasarlanmış ana End adası: arena, yuva ve 16 pençe kulesi (yalnızca yeni End boyutları); End kristalleri çok daha uzaktan iyileştirir.
+- 640 can, savaşa katılan her oyuncuyla zırhına göre artar (ayarlanabilir). Kendi hareketli modeli ve hitboxları olan dört bacaklı, iki kanatlı bir ejderha.
+- Yeniden tasarlanmış ana End adası: arena, yuva, 16 pençe kulesi, yıkık bir kapı ve eski bir ejderhanın kemikleri (yalnızca yeni End boyutları). End kristalleri çok daha uzaktan ve oyuncu sayısı arttıkça daha hızlı iyileştirir.
+- Kristal muhafızları: End kristali kıran oyuncunun peşine, onu adadan kaçırmaya çalışan küçük bir wyvern takılır.
 - Bir oyuncu yaklaşana kadar çıkış portalının yanında uyur, sonra uyanıp kükrer.
 - End göğünün önünde seçilen parlak gözler ve kanat damarları.
 - Hava saldırıları: hedefli nefes, alçak geçişler, ateş topları (atış başına 1–8, ayarlanabilir). Kara evreleri: pençe, ısırık, kapma, ezme, kuyruk darbesi, pençe altında tutma. Pençe ve kuyruğun erişimi ayarlanabilir.
@@ -47,6 +48,7 @@ Mod hem sunucuda hem istemcilerde kurulu olmalıdır.
 - Eski birleşik *Return to New Bosses* moduyla **birlikte kurmayın**: ikisi de aynı bossu değiştirir. 1.0.1 sürümünden beri NeoForge çökmek yerine açılışta durur ve çakışmayı gösterir.
 - Ender Ejderhası'nın yapay zekâsını veya çizimini değiştiren başka modlar büyük olasılıkla çakışır.
 - *Dead Meridian* kuruluyken ejderhaya normal oynanışta ulaşılamaz, o mod End'i kapatır. Komutla yine çağrılabilir.
+- *PlayerRevive*: yere düşmüş oyuncular hedef alınmaz.
 
 ## Return to New Bosses'tan geçiş
 
@@ -63,7 +65,7 @@ Dünya ilk açıldığında NeoForge `returntonewbosses` modunun eksik olduğunu
 
 ## Ayarlar
 
-Tüm oynanış değerleri (can, hasar, menziller, ulti) `config/eygars_ender_dragon-common.toml` dosyasındadır. Oyun içinde: *Modlar* → *Eygar's Bosses - Ender Dragon* → *Yapılandırma* (Türkçe ve İngilizce).
+Tüm oynanış değerleri (can, oyuncu sayısına göre güçlenme, muhafızlar, hasar, menziller, ulti) `config/eygars_ender_dragon-common.toml` dosyasındadır. Oyun içinde: *Modlar* → *Eygar's Bosses - Ender Dragon* → *Yapılandırma* (Türkçe ve İngilizce).
 
 ## Komutlar
 
