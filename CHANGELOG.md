@@ -19,7 +19,12 @@
 ### Dragon
 
 - The bite goes at the target. The head came down on a fixed spot before, often behind a player who stood close. The aim is fixed shortly before the jaws close, so it can still be dodged.
-- New bite and shake animations: the neck bends in one even curve instead of folding.
+- Every movement is new: walking, claws, stomp, tail, roar, take-off, flight, landing, waking up. A blow starts in the shoulders and the hips and the paw follows, and the head stays on the target. It used to swing off to the other side.
+- The tail strikes come out of the hips and roll through to the tip.
+- The neck bends in one even curve when it bites, instead of folding.
+- The wings stay in one piece. They came apart at the elbow and the wrist when the dragon took off, landed or woke up.
+- The feet no longer run into each other while it walks and turns.
+- Whoever is pinned down lies under the paw. They used to stand in the middle of it.
 - The legs hang loose while the dragon hovers and breathes, they stood on thin air before.
 - New death: the dragon crashes, its head hits the ground and bounces once, the eyes close slowly, and the body starts to burn three seconds later. A dragon killed on the ground has its own version.
 - Works with *PlayerRevive*: a downed player is no longer hunted, bitten, grabbed or pinned, the dragon turns to somebody else. Fire and shock waves still reach them, as far as PlayerRevive's own settings allow it.
