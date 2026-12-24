@@ -22,7 +22,10 @@
 - Every movement is new: walking, claws, stomp, tail, roar, take-off, flight, landing, waking up. A blow starts in the shoulders and the hips and the paw follows, and the head stays on the target. It used to swing off to the other side.
 - The tail strikes come out of the hips and roll through to the tip.
 - The neck bends in one even curve when it bites, instead of folding.
-- The wings stay in one piece. They came apart at the elbow and the wrist when the dragon took off, landed or woke up.
+- The skin of a wing is one sheet that stretches between the back, the elbow and the fingers. It was five flat pieces, and they came apart whenever the wing bent.
+- The tail lies on the ground and follows it. Over uneven ground it used to jump from side to side.
+- Movements run into each other. The head jerked when the breath started or an attack was broken off.
+- In the air the dragon speeds up, turns and brakes with some weight and comes down in one sweep. It used to stop above the landing spot and drop.
 - The feet no longer run into each other while it walks and turns.
 - Whoever is pinned down lies under the paw. They used to stand in the middle of it.
 - The legs hang loose while the dragon hovers and breathes, they stood on thin air before.
