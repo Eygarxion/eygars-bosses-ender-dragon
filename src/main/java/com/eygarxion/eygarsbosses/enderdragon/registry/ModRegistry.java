@@ -76,8 +76,8 @@ public final class ModRegistry {
                             () ->
                                     EntityType.Builder.<CrystalGuardian>of(
                                                     CrystalGuardian::new, MobCategory.MONSTER)
-                                            .sized(1.9f, 1.9f)
-                                            .eyeHeight(1.7f)
+                                            .sized(3.1f, 3.2f)
+                                            .eyeHeight(2.9f)
                                             .fireImmune()
                                             .clientTrackingRange(10)
                                             .updateInterval(1)

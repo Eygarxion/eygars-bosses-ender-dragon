@@ -16,7 +16,7 @@ It is one of three standalone Eygar's Bosses mods; it needs none of the others.
 
 - 640 health and more for every player who joins, depending on their armour (configurable). A four-legged, two-winged dragon with its own animated model and moving hitboxes.
 - A rebuilt main End island: arena, nest, 16 claw spires, a ruined gate and the bones of an older dragon (new Ends only). End crystals heal from much farther away, and faster the more players there are.
-- Crystal guardians: whoever destroys an end crystal gets a small wyvern after them that may carry them off the island.
+- Crystal guardians: whoever destroys an end crystal gets a wyvern a quarter the dragon's size after them that may carry them off the island.
 - Sleeps beside the exit portal until a player comes near, then wakes up and roars.
 - Glowing eyes and wing veins that stand out against the End sky.
 - Air attacks: targeted breath, strafing runs, fireballs (1 to 8 per shot, configurable). Ground phases: claws, bites, grabs, stomps, tail strikes, pinning. The reach of claws and tail is configurable.

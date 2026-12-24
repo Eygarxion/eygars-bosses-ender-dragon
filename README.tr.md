@@ -16,7 +16,7 @@ Minecraft 1.21.1 için vanilla Ender Ejderhası'nı oyun sonu boss savaşına d�
 
 - 640 can, savaşa katılan her oyuncuyla zırhına göre artar (ayarlanabilir). Kendi hareketli modeli ve hitboxları olan dört bacaklı, iki kanatlı bir ejderha.
 - Yeniden tasarlanmış ana End adası: arena, yuva, 16 pençe kulesi, yıkık bir kapı ve eski bir ejderhanın kemikleri (yalnızca yeni End boyutları). End kristalleri çok daha uzaktan ve oyuncu sayısı arttıkça daha hızlı iyileştirir.
-- Kristal muhafızları: End kristali kıran oyuncunun peşine, onu adadan kaçırmaya çalışan küçük bir wyvern takılır.
+- Kristal muhafızları: End kristali kıran oyuncunun peşine, ejderhanın dörtte biri büyüklüğünde ve onu adadan kaçırmaya çalışan bir wyvern takılır.
 - Bir oyuncu yaklaşana kadar çıkış portalının yanında uyur, sonra uyanıp kükrer.
 - End göğünün önünde seçilen parlak gözler ve kanat damarları.
 - Hava saldırıları: hedefli nefes, alçak geçişler, ateş topları (atış başına 1–8, ayarlanabilir). Kara evreleri: pençe, ısırık, kapma, ezme, kuyruk darbesi, pençe altında tutma. Pençe ve kuyruğun erişimi ayarlanabilir.

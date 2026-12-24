@@ -58,6 +58,9 @@ import java.util.UUID;
  * and carries it off the island.
  */
 public class CrystalGuardian extends Monster implements GeoEntity {
+    /** Drawn size: a wingspan of 14.5 blocks, a quarter of the dragon's. */
+    public static final float SIZE = 1.75f;
+
     public static final int SPAWN = 0, FLY = 1, HOVER = 2, DIVE = 3, CARRY = 4;
     private static final int SPAWN_TICKS = 30;
 
@@ -65,7 +68,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
     public static final int PRESSES = 6, PRESS_TICKS = 24;
 
     /** Top of the talons to the feet of a player who hangs from them. */
-    private static final double HANG = 1.75;
+    private static final double HANG = 1.9;
 
     private static final EntityDataAccessor<Integer> MODE =
             SynchedEntityData.defineId(CrystalGuardian.class, EntityDataSerializers.INT);
@@ -253,13 +256,13 @@ public class CrystalGuardian extends Monster implements GeoEntity {
     }
 
     private void circle(Player t) {
-        double r = retreat > 0 ? 15 : 10;
+        double r = retreat > 0 ? 19 : 14;
         orbit += orbitDir * 0.045;
         Vec3 c = t != null ? t.position() : new Vec3(0.5, 72, 0.5);
         Vec3 want =
                 c.add(
                         Math.cos(orbit) * r,
-                        (retreat > 0 ? 9 : 5.5) + Math.sin(tickCount * 0.09) * 1.2,
+                        (retreat > 0 ? 11 : 7) + Math.sin(tickCount * 0.09) * 1.2,
                         Math.sin(orbit) * r);
         steer(want, retreat > 0 ? 0.62 : 0.52, 0.09);
         turnAlong(9);
@@ -314,7 +317,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
                         .add(t.getDeltaMovement().multiply(4, 0, 4));
         steer(aim, 0.98, 0.16);
         turnAlong(16);
-        if (!getBoundingBox().inflate(0.9, 0.7, 0.9).intersects(t.getBoundingBox())) return;
+        if (!getBoundingBox().inflate(0.5, 0.5, 0.5).intersects(t.getBoundingBox())) return;
         if (grabTimer <= 0
                 && random.nextFloat() < 0.6f
                 && DragonConfig.b(DragonConfig.GUARDIAN_GRAB, true)
@@ -332,14 +335,14 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         }
         Vec3 away = position().subtract(t.position()).multiply(1, 0, 1);
         if (away.lengthSqr() < 0.01) away = new Vec3(1, 0, 0);
-        Vec3 want = t.position().add(away.normalize().scale(2.5)).add(0, 0.7, 0);
+        Vec3 want = t.position().add(away.normalize().scale(4.4)).add(0, 0.2, 0);
         double gap = position().distanceTo(want);
         steer(want, Mth.clamp(gap * 0.2, 0.05, 0.6), 0.2);
         turnTo(t.position(), 14);
         int beat = modeTicks % 24;
         if (gap > 2.2 && beat < 4) return;
         if (beat == 6) triggerAnim("attack", "bite");
-        if (beat == 11 && distanceTo(t) < 3.6 && sees(t)) {
+        if (beat == 11 && distanceTo(t) < 5.8 && sees(t)) {
             strike(t, 0.8f, 0.35);
             playSound(SoundEvents.PHANTOM_BITE, 1.5f, 0.7f);
         }
@@ -416,7 +419,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         Vec3 dir = carryDir;
         for (float turn : new float[] {0, 0.5f, -0.5f, 1f, -1f, 1.5f, -1.5f}) {
             Vec3 d = carryDir.yRot(turn);
-            if (free(eye, d, 9) && free(eye.subtract(0, 2, 0), d, 9)) {
+            if (free(eye, d, 12) && free(eye.subtract(0, 2.6, 0), d, 12)) {
                 dir = d;
                 break;
             }
@@ -546,7 +549,7 @@ public class CrystalGuardian extends Monster implements GeoEntity {
             want = new Vec3(flat.x, climb, flat.z);
         } else if (mode() == FLY && len > 2) {
             Vec3 c = getBoundingBox().getCenter(), dir = d.scale(1 / len);
-            if (!free(c, dir, 5)) {
+            if (!free(c, dir, 7)) {
                 Vec3 side = new Vec3(-dir.z, 0, dir.x).scale(orbitDir);
                 want = side.scale(speed * 0.6).add(0, speed * 0.7, 0);
             }
@@ -706,9 +709,9 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         if (isAlive()) {
             int beat =
                     switch (mode()) {
-                        case FLY -> 20;
-                        case HOVER -> 16;
-                        case CARRY -> 14;
+                        case FLY -> 24;
+                        case HOVER -> 19;
+                        case CARRY -> 17;
                         default -> 0;
                     };
             if (beat > 0 && tickCount % beat == 0)

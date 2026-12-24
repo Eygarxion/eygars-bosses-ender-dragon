@@ -12,7 +12,7 @@
 
 ### Crystal guardians
 
-- Destroying an end crystal during the fight frees a crystal guardian, a small wyvern that goes for the player who did it. Up to four can be alive at once.
+- Destroying an end crystal during the fight frees a crystal guardian, a wyvern a quarter the size of the dragon that goes for the player who did it. Up to four can be alive at once.
 - It dives with its talons, bites from the front, and sometimes picks its target up and carries it towards the edge of the island. Tapping sneak six times or hurting it enough breaks the grip, and the player can hit it while hanging there.
 - The guardians fall apart when the dragon dies. Their health, damage, number and the grab are in the new `guardian` section.
 

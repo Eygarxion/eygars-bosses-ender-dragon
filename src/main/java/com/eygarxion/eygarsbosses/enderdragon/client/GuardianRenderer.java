@@ -55,7 +55,8 @@ public class GuardianRenderer extends GeoEntityRenderer<CrystalGuardian> {
 
     public GuardianRenderer(EntityRendererProvider.Context ctx) {
         super(ctx, new Model());
-        shadowRadius = 0.9f;
+        withScale(CrystalGuardian.SIZE);
+        shadowRadius = 1.6f;
         addRenderLayer(
                 new AutoGlowingGeoLayer<>(this) {
                     @Override
@@ -80,6 +81,6 @@ public class GuardianRenderer extends GeoEntityRenderer<CrystalGuardian> {
     // The wings reach far outside the hitbox.
     @Override
     public boolean shouldRender(CrystalGuardian g, Frustum f, double x, double y, double z) {
-        return g.shouldRender(x, y, z) && f.isVisible(g.getBoundingBox().inflate(4, 3, 4));
+        return g.shouldRender(x, y, z) && f.isVisible(g.getBoundingBox().inflate(7, 5, 7));
     }
 }
