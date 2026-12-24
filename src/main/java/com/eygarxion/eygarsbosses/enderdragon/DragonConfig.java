@@ -71,6 +71,7 @@ public final class DragonConfig {
     public static final ModConfigSpec.BooleanValue LEG_IK;
     public static final ModConfigSpec.BooleanValue OBSTACLE_BENDING;
     public static final ModConfigSpec.IntValue PARTICLE_AMOUNT;
+    public static final ModConfigSpec.IntValue FOG_DISTANCE;
 
     static {
         ModConfigSpec.Builder common = new ModConfigSpec.Builder();
@@ -381,6 +382,12 @@ public final class DragonConfig {
                 client.translation(key("particleAmount"))
                         .comment("0 = minimal, 1 = normal, 2 = lots")
                         .defineInRange("particleAmount", 1, 0, 2);
+        FOG_DISTANCE =
+                client.translation(key("fogDistance"))
+                        .comment(
+                                "How far you can see through the fog of the dragon fight, in blocks"
+                                        + " (vanilla: 96)")
+                        .defineInRange("fogDistance", 288, 48, 1024);
         CLIENT_SPEC = client.build();
     }
 

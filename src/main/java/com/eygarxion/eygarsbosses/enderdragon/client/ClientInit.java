@@ -24,6 +24,7 @@ public final class ClientInit {
         NeoForge.EVENT_BUS.addListener(DragonClientFx::onClientTick);
         NeoForge.EVENT_BUS.addListener(CameraShake::onClientTick);
         NeoForge.EVENT_BUS.addListener(CameraShake::onCamera);
+        NeoForge.EVENT_BUS.addListener(FightFog::onFog);
         NeoForge.EVENT_BUS.addListener(BossBarRenderer::onBossProgress);
         NeoForge.EVENT_BUS.addListener(BossHitboxFrame::onFrame);
         NeoForge.EVENT_BUS.addListener(ClientInit::onLogout);

@@ -25,6 +25,8 @@
 - The skin of a wing is one sheet that stretches between the back, the elbow and the fingers. It was five flat pieces, and they came apart whenever the wing bent.
 - The tail lies on the ground and follows it. Over uneven ground it used to jump from side to side.
 - Movements run into each other. The head jerked when the breath started or an attack was broken off.
+- The fog of the fight ends beyond the main island. It hid the dragon after a few dozen blocks. `fogDistance` in the client config changes it.
+- The small spikes on the inside of the forelegs sit on the legs now, they hung in the air next to them.
 - In the air the dragon speeds up, turns and brakes with some weight and comes down in one sweep. It used to stop above the landing spot and drop.
 - The feet no longer run into each other while it walks and turns.
 - Whoever is pinned down lies under the paw. They used to stand in the middle of it.

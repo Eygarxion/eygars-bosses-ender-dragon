@@ -132,6 +132,8 @@
   "eygars_ender_dragon.configuration.obstacleBending.tooltip": "Tail and wings bend away from blocks instead of clipping through them",
   "eygars_ender_dragon.configuration.particleAmount": "Particle amount",
   "eygars_ender_dragon.configuration.particleAmount.tooltip": "0 = minimal, 1 = normal, 2 = lots",
+  "eygars_ender_dragon.configuration.fogDistance": "Fight fog",
+  "eygars_ender_dragon.configuration.fogDistance.tooltip": "How far you can see through the fog of the dragon fight, in blocks (vanilla: 96)",
   "eygars_ender_dragon.configuration.general": "General",
   "eygars_ender_dragon.configuration.general.button": "Open",
   "eygars_ender_dragon.configuration.movement": "Movement",
