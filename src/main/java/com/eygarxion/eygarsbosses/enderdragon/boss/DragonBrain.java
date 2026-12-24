@@ -592,7 +592,9 @@ public class DragonBrain {
         d.getEntityData()
                 .set(
                         DragonData.HELD,
-                        action == DragonData.GRAB && held != null ? held.getId() : -1);
+                        (action == DragonData.GRAB || action == DragonData.PIN) && held != null
+                                ? held.getId()
+                                : -1);
         if (target == null) noTargetTicks++;
         else noTargetTicks = 0;
 
@@ -1661,8 +1663,13 @@ public class DragonBrain {
             if (!held.isAlive() || held.level() != d.level() || Downed.is(held)) {
                 held = null;
             } else {
+                // The paw stands on its claws, a player lies in the hollow under it and is
+                // kept there by their own client.
                 Vec3 paw = track(DragonPoses.TRACK_PIN, t);
-                holdAt(held, new Vec3(paw.x, d.getY(), paw.z));
+                if (!(held instanceof ServerPlayer) || t <= T_PIN_HIT + 2)
+                    holdAt(held, new Vec3(paw.x, d.getY(), paw.z));
+                if (held instanceof Pinned p) p.eygarsDragon$pin();
+                held.fallDistance = 0;
                 held.addEffect(
                         new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 5, false, false));
                 if (t % 10 == 6) {

@@ -6,6 +6,7 @@ import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonPoses;
+import com.eygarxion.eygarsbosses.enderdragon.boss.Pinned;
 import com.eygarxion.eygarsbosses.enderdragon.registry.ModRegistry;
 
 import net.minecraft.client.Minecraft;
@@ -94,18 +95,6 @@ public final class DragonClientFx {
     public static void tick(EnderDragon d) {
         burnFx(d);
 
-        var me = Minecraft.getInstance().player;
-        if (me != null
-                && d.getEntityData().get(DragonData.HELD) == me.getId()
-                && d.dragonDeathTime <= 0) {
-            Vec3[] mo = DragonRenderer.MOUTH.get(d.getId());
-            if (mo != null) {
-                Vec3 at = mo[0].subtract(mo[1].scale(0.9));
-                me.setPos(at.x, at.y - me.getBbHeight() * 0.5, at.z);
-                me.setDeltaMovement(Vec3.ZERO);
-                me.fallDistance = 0;
-            }
-        }
         if (d.dragonDeathTime > 0) headHit(d);
         Track tr = TRACK.computeIfAbsent(d.getId(), k -> new Track());
         int sp = d.getEntityData().get(DragonData.STATE),
@@ -120,6 +109,7 @@ public final class DragonClientFx {
         } else tr.actionT++;
         int st = DragonData.id(sp), act = DragonData.id(ap);
         int t = tr.stateT, at = tr.actionT;
+        carry(d, act, at);
         Level lv = d.level();
         RandomSource r = d.getRandom();
         double s = DragonConfig.scale() / 1.6;
@@ -248,7 +238,8 @@ public final class DragonClientFx {
                 if (at == 16) {
                     Vec3 c = DragonBrain.modelToWorld(d, DragonPoses.TRACK_PIN[16], d.getYRot());
                     shakeAt(d, 0.9f);
-                    dustBurst(lv, new Vec3(c.x, d.getY(), c.z), 2.2 * s, 40 * (amt + 1));
+                    // around the paw, whoever lies under it should still see something
+                    dustRing(new Vec3(c.x, d.getY(), c.z), 3.2 * s, 22 * (amt + 1));
                     CameraShake.ring(new Vec3(c.x, d.getY(), c.z), 5 * s, 10);
                     local(d, SoundEvents.ANVIL_LAND, 1.5f, 0.4f);
                 }
@@ -328,6 +319,28 @@ public final class DragonClientFx {
             }
             default -> {}
         }
+    }
+
+    /** Whoever is in the jaws or under the paw goes where the model has them. */
+    private static void carry(EnderDragon d, int act, int at) {
+        var me = Minecraft.getInstance().player;
+        if (me == null
+                || d.getEntityData().get(DragonData.HELD) != me.getId()
+                || d.dragonDeathTime > 0) return;
+        Vec3 p;
+        if (act == DragonData.PIN) {
+            float[] paw = DragonPoses.TRACK_PIN[Math.min(at, DragonPoses.TRACK_PIN.length - 1)];
+            p = DragonBrain.modelToWorld(d, paw, d.getYRot());
+            p = new Vec3(p.x, d.getY(), p.z);
+            ((Pinned) me).eygarsDragon$pin();
+        } else {
+            Vec3[] m = DragonRenderer.MOUTH.get(d.getId());
+            if (m == null) return;
+            p = m[0].subtract(m[1].scale(0.9)).subtract(0, me.getBbHeight() * 0.5, 0);
+        }
+        me.setPos(p.x, p.y, p.z);
+        me.setDeltaMovement(Vec3.ZERO);
+        me.fallDistance = 0;
     }
 
     /** The head drops onto the ground and bounces once. */
