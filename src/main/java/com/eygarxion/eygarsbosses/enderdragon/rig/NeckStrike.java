@@ -14,7 +14,6 @@ public final class NeckStrike {
     private static final float TX = 0, TY = -6, TZ = -36;
     private static final float TILT = 0.95f, BEND = 0.30f, TURN = 0.13f;
 
-    private final Rig rig;
     private final int[] bones = new int[CHAIN.length];
     private final float[] base = new float[CHAIN.length * 3], e = new float[3], f = new float[3];
     private final float[] v = new float[3], w = new float[3];
@@ -22,7 +21,6 @@ public final class NeckStrike {
     public final boolean ok;
 
     public NeckStrike(Rig rig) {
-        this.rig = rig;
         boolean all = true;
         for (int i = 0; i < bones.length; i++) all &= (bones[i] = rig.bone(CHAIN[i])) >= 0;
         ok = all;
@@ -42,13 +40,7 @@ public final class NeckStrike {
     }
 
     public void jaws(Rig.Pose p, float[] out) {
-        int h = bones[bones.length - 1];
-        p.point(
-                h,
-                rig.pivot[h * 3] + TX,
-                rig.pivot[h * 3 + 1] + TY,
-                rig.pivot[h * 3 + 2] + TZ,
-                out);
+        p.fromPivot(bones[bones.length - 1], TX, TY, TZ, out);
     }
 
     /**

@@ -36,7 +36,12 @@ public final class DragonClientFx {
     static final class Track {
         int state = -1, action = -1;
         int stateT, actionT;
+        double walk = Double.NaN;
     }
+
+    // when a foot comes down in the walk clip: hind left, fore left, hind right, fore right
+    private static final double[] STEPS = {0.0, 0.2, 0.5, 0.7};
+    private static final int[] STEP_FEET = {3, 1, 2, 0};
 
     static final Map<Integer, Track> TRACK = new HashMap<>();
     static final Vector3f PURPLE = EnderFireBlock.PURPLE;
@@ -128,13 +133,11 @@ public final class DragonClientFx {
                 if ((t == 50 || t == 58 || t == 74 || t == 83)) dustAround(d, 4.5 * s, 5, 0.4);
             }
             case DragonData.ROAR -> {
-                if (t == 13) {
-                    shakeAt(d, 1.0f);
-                }
-                if (t > 13 && t < 44) roarBreath(d, amt);
+                if (t == 16) shakeAt(d, 1.0f);
+                if (t > 16 && t < 46) roarBreath(d, amt);
             }
             case DragonData.TAKEOFF -> {
-                if (t == 15) {
+                if (t == 18) {
                     shakeAt(d, 0.8f);
                     dustRing(d.position(), 9 * s, 70 * (amt + 1));
                     CameraShake.ring(d.position(), 14 * s, 14);
@@ -201,30 +204,32 @@ public final class DragonClientFx {
                 CameraShake.add(0.22f);
             }
             case DragonData.WALK -> {
-                int cyc = 32;
-                if (t % (cyc / 4) == 0) {
+                double was = tr.walk, now = tr.walk = AnimObserverImpl.walkPhase(d);
+                for (int i = 0; i < 4; i++) {
+                    double down = STEPS[i];
+                    boolean over =
+                            now >= was ? was < down && down <= now : down > was || down <= now;
+                    if (!over || Double.isNaN(was + now)) continue;
                     shakeAt(d, 0.12f);
                     local(d, SoundEvents.RAVAGER_STEP, 2.2f, 0.45f + r.nextFloat() * 0.1f);
                     Vec3[] feet = DragonRenderer.FEET.get(d.getId());
-                    if (feet != null) {
-                        int idx = new int[] {3, 1, 2, 0}[(t / (cyc / 4)) % 4];
-                        Vec3 f = feet[idx];
-                        dustBurst(lv, new Vec3(f.x, d.getY(), f.z), 1.6 * s, 10 * (amt + 1));
-                    }
+                    if (feet == null) continue;
+                    Vec3 f = feet[STEP_FEET[i]];
+                    dustBurst(lv, new Vec3(f.x, d.getY(), f.z), 1.6 * s, 10 * (amt + 1));
                 }
             }
             default -> {}
         }
         switch (act) {
             case DragonData.FIREBALL -> {
-                if (at == 9) mouthBurst(d, 20);
+                if (at == 12) mouthBurst(d, 20);
             }
             case DragonData.BREATH_CHARGE -> chargeFx(d, at, amt);
             case DragonData.BREATH_FIRE ->
                     streamFx(d, at, amt, DragonConfig.d(DragonConfig.BREATH_RANGE, 26.0));
             case DragonData.STRAFE_FIRE -> streamFx(d, at, amt, 40.0);
             case DragonData.CLAW_R, DragonData.CLAW_L -> {
-                if (at >= 10 && at <= 15) {
+                if (at >= 13 && at <= 17) {
                     float[][] ctr =
                             act == DragonData.CLAW_R
                                     ? DragonPoses.TRACK_CLAW_R
@@ -236,7 +241,7 @@ public final class DragonClientFx {
                                             d, ctr[Math.min(at, ctr.length - 1)], d.getYRot()),
                                     DragonBrain.clawStretch());
                     lv.addParticle(ParticleTypes.SWEEP_ATTACK, c.x, c.y, c.z, 0, 0, 0);
-                    if (at == 12) shakeAt(d, 0.3f);
+                    if (at == 14) shakeAt(d, 0.3f);
                 }
             }
             case DragonData.PIN -> {
@@ -266,7 +271,7 @@ public final class DragonClientFx {
             case DragonData.STOMP -> {
                 if (at == 20) {
                     Vec3 foot =
-                            DragonBrain.modelToWorld(d, new float[] {19f, 0f, -36f}, d.getYRot());
+                            DragonBrain.modelToWorld(d, new float[] {0f, 0f, -43f}, d.getYRot());
                     shakeAt(d, 1.2f);
                     dustBurst(lv, foot, 2.5 * s, 50 * (amt + 1));
                     CameraShake.ring(foot, DragonConfig.d(DragonConfig.STOMP_RADIUS, 11.0) * s, 14);
@@ -294,12 +299,12 @@ public final class DragonClientFx {
                 }
             }
             case DragonData.TAIL_SLAM -> {
-                if (at == 21) {
+                if (at == 22) {
                     Vec3 c =
                             DragonBrain.stretched(
                                     d,
                                     DragonBrain.modelToWorld(
-                                            d, DragonPoses.TRACK_SLAM[21], d.getYRot()),
+                                            d, DragonPoses.TRACK_SLAM[22], d.getYRot()),
                                     DragonBrain.tailStretch());
                     Vec3 g = new Vec3(c.x, d.getY(), c.z);
                     shakeAt(d, 1.4f);

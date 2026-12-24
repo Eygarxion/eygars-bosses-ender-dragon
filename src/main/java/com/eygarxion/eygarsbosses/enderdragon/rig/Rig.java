@@ -334,6 +334,15 @@ public final class Rig {
             }
         }
 
+        /** Pulls the bones that a moves back toward an earlier pose. */
+        public void blend(Anim a, float[] oldRot, float[] oldPos, float w) {
+            for (int b = 0; b < rig.n; b++)
+                for (int i = b * 3; i < b * 3 + 3; i++) {
+                    if (a.rot[b] != null) rot[i] += (oldRot[i] - rot[i]) * w;
+                    if (a.pos[b] != null) pos[i] += (oldPos[i] - pos[i]) * w;
+                }
+        }
+
         public void addRot(int b, float x, float y, float z) {
             if (b < 0) return;
             rot[b * 3] += x;
@@ -405,6 +414,11 @@ public final class Rig {
             out[0] = m[o] * x + m[o + 1] * y + m[o + 2] * z + m[o + 3];
             out[1] = m[o + 4] * x + m[o + 5] * y + m[o + 6] * z + m[o + 7];
             out[2] = m[o + 8] * x + m[o + 9] * y + m[o + 10] * z + m[o + 11];
+        }
+
+        public void fromPivot(int b, float x, float y, float z, float[] out) {
+            int i = b * 3;
+            point(b, rig.pivot[i] + x, rig.pivot[i + 1] + y, rig.pivot[i + 2] + z, out);
         }
 
         public void pivot(int b, float[] out) {

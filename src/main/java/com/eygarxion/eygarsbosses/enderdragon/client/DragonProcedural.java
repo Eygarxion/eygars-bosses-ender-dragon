@@ -6,6 +6,8 @@ import com.eygarxion.eygarsbosses.enderdragon.boss.DragonAccess;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonBrain;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
+import com.eygarxion.eygarsbosses.enderdragon.rig.BodyLean;
+import com.eygarxion.eygarsbosses.enderdragon.rig.HeadAim;
 import com.eygarxion.eygarsbosses.enderdragon.rig.NeckStrike;
 import com.eygarxion.eygarsbosses.enderdragon.rig.Rig;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -49,7 +51,9 @@ public final class DragonProcedural {
     };
 
     static final class Smooth {
-        float aimYaw, aimPitch, bank, bodyPitch, bodyRoll, drop, climb;
+        final HeadAim aim = new HeadAim();
+        final BodyLean lean = new BodyLean();
+        float bodyPitch, bodyRoll, drop;
         float lastYaw = Float.NaN, yawRate;
         int yawTick;
         // Time since the last frame in 60ths of a second: the rates below are per frame at 60 fps
@@ -60,6 +64,8 @@ public final class DragonProcedural {
         float actionStart;
         Rig.Pose pose;
         NeckStrike strike;
+        final Map<GeoBone, float[]> held = new HashMap<>();
+        float heldAt;
     }
 
     static final Map<Integer, Smooth> SMOOTH = new HashMap<>();
@@ -85,8 +91,10 @@ public final class DragonProcedural {
 
         blink(c, st, d);
 
-        if (DragonData.flying(st) && st != DragonData.TAKEOFF) bank(c, sm, d);
-        else sm.bank -= sm.bank * ease(0.1f, sm);
+        if (d.dragonDeathTime == 0) {
+            fadeAction(c, sm, d, act, time);
+            lean(c, sm, d, st);
+        }
         aim(c, sm, d, st, act);
         boolean grounded =
                 DragonData.onGround(st) || (st == DragonData.LAND) || (st == DragonData.TAKEOFF);
@@ -306,13 +314,11 @@ public final class DragonProcedural {
                 bad = true;
             }
         }
-        if (!Float.isFinite(sm.aimYaw)
-                || !Float.isFinite(sm.aimPitch)
-                || !Float.isFinite(sm.bank)
-                || !Float.isFinite(sm.bodyPitch)
-                || !Float.isFinite(sm.bodyRoll)
-                || !Float.isFinite(sm.drop)) {
-            sm.aimYaw = sm.aimPitch = sm.bank = sm.bodyPitch = sm.bodyRoll = sm.drop = 0f;
+        if (!Float.isFinite(sm.aim.yaw + sm.aim.pitch + sm.lean.bank + sm.lean.climb)
+                || !Float.isFinite(sm.lean.swing + sm.bodyPitch + sm.bodyRoll + sm.drop)) {
+            sm.aim.clear();
+            sm.lean.clear();
+            sm.bodyPitch = sm.bodyRoll = sm.drop = 0f;
             sm.lastYaw = Float.NaN;
             bad = true;
         }
@@ -430,162 +436,117 @@ public final class DragonProcedural {
         }
     }
 
-    static void flinch(Ctx c, EnderDragon d) {
-        if (d.hurtTime <= 0) return;
-        float k = d.hurtTime / 10f;
-        float j = Mth.sin(d.hurtTime * 2.1f) * 0.12f * k;
-        for (String n : new String[] {"neck4", "neck5", "head"}) {
-            GeoBone b = c.bone(n);
-            if (b != null) {
-                b.setRotX(b.getRotX() + 0.10f * k);
-                b.setRotY(b.getRotY() + j);
+    /** The other half of {@link DragonHitboxes#LET_GO}: what an action moved comes back slowly. */
+    static void fadeAction(Ctx c, Smooth sm, EnderDragon d, int act, float time) {
+        if (act != DragonData.NONE) {
+            sm.held.clear();
+            for (String n : AnimObserverImpl.actionBones(d)) {
+                GeoBone b = c.bone(n);
+                if (b == null) continue;
+                sm.held.put(
+                        b,
+                        new float[] {
+                            b.getRotX(),
+                            b.getRotY(),
+                            b.getRotZ(),
+                            b.getPosX(),
+                            b.getPosY(),
+                            b.getPosZ()
+                        });
             }
+            sm.heldAt = time;
+            return;
         }
-        GeoBone ch = c.bone("chest");
-        if (ch != null) ch.setRotZ(ch.getRotZ() + j * 0.6f);
+        if (sm.held.isEmpty()) return;
+        float t = (time - sm.heldAt) / 20f / (float) DragonHitboxes.LET_GO;
+        if (t >= 1 || t < 0) {
+            sm.held.clear();
+            return;
+        }
+        float w = 1 - (float) Mth.smoothstep(t);
+        sm.held.forEach(
+                (b, o) -> {
+                    b.updateRotation(
+                            Mth.lerp(w, b.getRotX(), o[0]),
+                            Mth.lerp(w, b.getRotY(), o[1]),
+                            Mth.lerp(w, b.getRotZ(), o[2]));
+                    b.updatePosition(
+                            Mth.lerp(w, b.getPosX(), o[3]),
+                            Mth.lerp(w, b.getPosY(), o[4]),
+                            Mth.lerp(w, b.getPosZ(), o[5]));
+                });
     }
 
-    static void bank(Ctx c, Smooth sm, EnderDragon d) {
+    static void lean(Ctx c, Smooth sm, EnderDragon d, int st) {
         if (d.tickCount != sm.yawTick) {
             float y = d.getYRot();
             sm.yawRate = Float.isNaN(sm.lastYaw) ? 0f : Mth.wrapDegrees(y - sm.lastYaw);
             sm.lastYaw = y;
             sm.yawTick = d.tickCount;
         }
-        float want = Mth.clamp(-sm.yawRate * 9f, -38f, 38f) / 3f * Mth.DEG_TO_RAD;
-        sm.bank += (want - sm.bank) * ease(0.06f, sm);
-
-        float vyv = (float) (d.getY() - d.yo);
-        int stNow = DragonData.id(d.getEntityData().get(DragonData.STATE));
-        float wantClimb =
-                (stNow == DragonData.FLY || stNow == DragonData.GLIDE)
-                        ? Mth.clamp(vyv * 0.9f, -0.45f, 0.45f)
-                        : 0f;
-        sm.climb += (wantClimb - sm.climb) * ease(0.05f, sm);
-        GeoBone body = c.bone("body");
-        if (body != null) {
-            body.setRotZ(body.getRotZ() + sm.bank);
-            body.setRotX(body.getRotX() + sm.climb);
-        }
-        GeoBone neck = c.bone("neck2");
-        if (neck != null) neck.setRotY(neck.getRotY() - sm.bank * 0.3f);
-
-        GeoBone head = c.bone("head");
-        if (head != null) head.setRotY(head.getRotY() - sm.bank * 0.25f);
-        for (int i = 1; i <= 4; i++) {
-            GeoBone tb = c.bone("tail" + i);
-            if (tb != null) tb.setRotY(tb.getRotY() + sm.bank * 0.16f);
-        }
-
-        GeoBone wr = c.bone("wing_r"), wl = c.bone("wing_l");
-        if (wr != null) wr.setRotZ(wr.getRotZ() + sm.bank * 0.22f);
-        if (wl != null) wl.setRotZ(wl.getRotZ() + sm.bank * 0.22f);
-
-        if (stNow == DragonData.GLIDE) {
-            float tt = d.tickCount + c.pt;
-            for (int k = 1; k <= 4; k++) {
-                for (int sI = 0; sI < 2; sI++) {
-                    GeoBone tip = c.bone("wing_f" + k + "t_" + (sI == 0 ? "r" : "l"));
-                    if (tip == null) continue;
-                    float fl =
-                            0.035f * Mth.sin(tt * 0.9f + k * 1.3f + sI * 0.7f)
-                                    + 0.02f * Mth.sin(tt * 2.3f + k * 2.1f);
-                    tip.setRotZ(tip.getRotZ() + (sI == 0 ? fl : -fl));
-                    tip.setRotX(tip.getRotX() + fl * 0.6f);
-                }
+        sm.lean.follow(st, sm.yawRate, (float) (d.getY() - d.yo), sm.step / 60f);
+        sm.lean.apply((n, x, y, z) -> turn(c.bone(n), x, y, z));
+        if (st != DragonData.GLIDE) return;
+        float t = d.tickCount + c.pt;
+        for (int k = 1; k <= 4; k++) {
+            for (int s = 0; s < 2; s++) {
+                float f = 0.035f * Mth.sin(t * 0.9f + k * 1.3f + s * 0.7f);
+                f += 0.02f * Mth.sin(t * 2.3f + k * 2.1f);
+                turn(
+                        c.bone("wing_f" + k + "t_" + (s == 0 ? "r" : "l")),
+                        f * 0.6f,
+                        0,
+                        s == 0 ? f : -f);
             }
-            float ride = 0.05f * Mth.sin(tt * 0.35f) - sm.climb * 0.35f;
-            if (wr != null) wr.setRotZ(wr.getRotZ() + ride);
-            if (wl != null) wl.setRotZ(wl.getRotZ() - ride);
         }
+    }
+
+    static void turn(GeoBone b, float x, float y, float z) {
+        if (b != null) b.updateRotation(b.getRotX() + x, b.getRotY() + y, b.getRotZ() + z);
     }
 
     static void aim(Ctx c, Smooth sm, EnderDragon d, int st, int act) {
         int tid = d.getEntityData().get(DragonData.TARGET);
         Entity t = tid >= 0 ? d.level().getEntity(tid) : null;
-        boolean wantAim =
-                t != null
-                        && (act == DragonData.FIREBALL
-                                || act == DragonData.BREATH_CHARGE
-                                || act == DragonData.BREATH_FIRE
-                                || st == DragonData.GROUND
-                                || st == DragonData.WALK
-                                || st == DragonData.HOVER
-                                || (st == DragonData.ROAR)
-                                || act == DragonData.GROUND_ROAR
-                                || st == DragonData.ULT_FIRE
-                                || st == DragonData.ULT_RISE);
-        if (act == DragonData.CLAW_R
-                || act == DragonData.CLAW_L
-                || act == DragonData.TAIL_WHIP
-                || act == DragonData.STOMP
-                || act == DragonData.BITE
-                || act == DragonData.GRAB
-                || act == DragonData.PIN) wantAim = false;
-        boolean ult = st == DragonData.ULT_FIRE;
-
         Vector3f jv = d.getEntityData().get(DragonData.JET);
-        boolean firing =
-                jv.y > DragonData.JET_NONE + 1
-                        && (act == DragonData.BREATH_FIRE
-                                || act == DragonData.STRAFE_FIRE
-                                || act == DragonData.BREATH_CHARGE
-                                || ult);
+        boolean firing = DragonHitboxes.firing(st, act, jv);
         if (firing) {
             Vec3 now = new Vec3(jv.x, jv.y, jv.z);
             sm.jet =
                     sm.jet == null || sm.jet.distanceToSqr(now) > 60 * 60
                             ? now
                             : sm.jet.lerp(now, ease(0.3f, sm));
-            if (act != DragonData.BREATH_CHARGE) DragonRenderer.JET.put(d.getId(), sm.jet);
-            else DragonRenderer.JET.remove(d.getId());
-            wantAim = true;
-        } else {
-            sm.jet = null;
-            DragonRenderer.JET.remove(d.getId());
-        }
-        float strength = (firing || act == DragonData.FIREBALL) ? 1f : 0.6f;
-        float wy = 0, wp = 0;
+        } else sm.jet = null;
+        if (firing && act != DragonData.BREATH_CHARGE) DragonRenderer.JET.put(d.getId(), sm.jet);
+        else DragonRenderer.JET.remove(d.getId());
+
+        for (int i = 0; i < HeadAim.BONES.length; i++)
+            turn(
+                    c.bone(HeadAim.BONES[i]),
+                    sm.aim.pitch * HeadAim.SHARE[i],
+                    sm.aim.yaw * HeadAim.SHARE[i],
+                    0);
         GeoBone head = c.bone("head");
-        if (wantAim && head != null) {
-            Vector3f hp = c.pivot(head);
-            Vector3f tp = c.model(firing ? sm.jet : t.getEyePosition());
-            Vector3f want = tp.sub(hp, new Vector3f()).normalize();
-            Vector3f fwd = normalise(get3(c.matrix(head))).transform(new Vector3f(0, 0, -1));
-            wy = yawOf(want) - yawOf(fwd);
-            wp = pitchOf(want) - pitchOf(fwd);
-            wy = Mth.wrapDegrees(wy * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
-            boolean air = DragonData.flying(st);
-            if (Math.abs(wy) > (air ? 1.2f : 1.6f)) {
-                wy = 0;
-                wp = 0;
-            } else {
-                float lim = air && !ult ? 0.7f : 1.1f;
-                wy = Mth.clamp(wy, -lim, lim) * strength;
-                wp =
-                        Mth.clamp(wp, ult ? -1.2f : (air ? -0.55f : -0.75f), air ? 0.4f : 0.6f)
-                                * strength;
-            }
+        boolean on =
+                head != null
+                        && d.dragonDeathTime == 0
+                        && (firing || t != null && HeadAim.wanted(st, act));
+        float oy = 0, op = 0;
+        if (on) {
+            Matrix4f m = c.matrix(head);
+            Vector3f hp =
+                    m.transformPosition(
+                            new Vector3f(
+                                    head.getPivotX() / 16f,
+                                    head.getPivotY() / 16f,
+                                    head.getPivotZ() / 16f));
+            Vector3f want =
+                    c.model(firing ? sm.jet : t.getEyePosition(c.pt)).sub(hp, new Vector3f());
+            Vector3f fwd = normalise(get3(m)).transform(new Vector3f(0, 0, -1));
+            oy = HeadAim.yawOf(want.x, want.z) - HeadAim.yawOf(fwd.x, fwd.z);
+            op = HeadAim.pitchOf(want.x, want.y, want.z) - HeadAim.pitchOf(fwd.x, fwd.y, fwd.z);
         }
-        float rate = (firing ? 0.09f : 0.05f) * sm.step;
-        sm.aimYaw += Mth.clamp(wy - sm.aimYaw, -rate, rate);
-        sm.aimPitch += Mth.clamp(wp - sm.aimPitch, -rate * 0.8f, rate * 0.8f);
-        String[] bones = {"neck4", "neck5", "neck6", "head"};
-        float[] share = {0.18f, 0.24f, 0.26f, 0.32f};
-        for (int i = 0; i < bones.length; i++) {
-            GeoBone b = c.bone(bones[i]);
-            if (b == null) continue;
-            b.setRotY(b.getRotY() + sm.aimYaw * share[i]);
-            b.setRotX(b.getRotX() + sm.aimPitch * share[i]);
-        }
-    }
-
-    static float yawOf(Vector3f v) {
-        return (float) Math.atan2(-v.x, -v.z);
-    }
-
-    static float pitchOf(Vector3f v) {
-        return (float) Math.atan2(v.y, Math.sqrt(v.x * v.x + v.z * v.z));
+        sm.aim.follow(on, oy, op, st, act, firing, sm.step / 60f);
     }
 
     static boolean solid(Level l, Vec3 p) {

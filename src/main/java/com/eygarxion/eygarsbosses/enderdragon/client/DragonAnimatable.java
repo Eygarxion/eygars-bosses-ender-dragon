@@ -1,7 +1,7 @@
 package com.eygarxion.eygarsbosses.enderdragon.client;
 
-import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.boss.DragonData;
+import com.eygarxion.eygarsbosses.enderdragon.boss.DragonHitboxes;
 
 import it.unimi.dsi.fastutil.ints.Int2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -67,6 +67,7 @@ public final class DragonAnimatable implements GeoReplacedEntity {
                     RawAnimation.begin()
                             .thenPlay("animation.ender_dragon.ult_end")
                             .thenLoop("animation.ender_dragon.hover");
+    private static final RawAnimation SPIT_STANDING = once("fireball_ground");
     private static final RawAnimation[] STATE_ANIMS = {
         SLEEP,
         WAKE,
@@ -139,18 +140,11 @@ public final class DragonAnimatable implements GeoReplacedEntity {
             s.getController().forceAnimationReset();
         }
         if (st == DragonData.WALK) {
-            double sp = Math.sqrt(Math.pow(d.getX() - d.xo, 2) + Math.pow(d.getZ() - d.zo, 2));
-            double base = 34.0 / 16.0 * DragonConfig.scale() / 32.0;
-            s.getController().setAnimationSpeed(Math.max(0.55, Math.min(2.0, sp / base)));
+            double sp = Math.hypot(d.getX() - d.xo, d.getZ() - d.zo);
+            s.getController().setAnimationSpeed(DragonHitboxes.walkSpeed(sp));
         } else if (st == DragonData.FLY) {
-            double vy = d.getY() - d.yo;
-            double hs = Math.sqrt(Math.pow(d.getX() - d.xo, 2) + Math.pow(d.getZ() - d.zo, 2));
-            double want =
-                    0.92
-                            + Math.max(0.0, vy) * 0.7
-                            + (hs < 0.45 ? 0.22 : 0.0)
-                            - Math.max(0.0, -vy) * 0.25;
-            want = Math.max(0.8, Math.min(1.45, want));
+            double hs = Math.hypot(d.getX() - d.xo, d.getZ() - d.zo);
+            double want = DragonHitboxes.flapSpeed(d.getY() - d.yo, hs);
             double cur = flapRate.getOrDefault(d.getId(), 1.0);
             cur += (want - cur) * 0.08;
             flapRate.put(d.getId(), cur);
@@ -176,6 +170,9 @@ public final class DragonAnimatable implements GeoReplacedEntity {
             lastAction.put(d.getId(), packed);
             s.getController().forceAnimationReset();
         }
+        if (a == DragonData.FIREBALL
+                && DragonData.onGround(DragonData.id(d.getEntityData().get(DragonData.STATE))))
+            return s.setAndContinue(SPIT_STANDING);
         return s.setAndContinue(ACTION_ANIMS[a]);
     }
 

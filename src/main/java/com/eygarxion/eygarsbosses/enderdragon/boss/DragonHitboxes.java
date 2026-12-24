@@ -2,6 +2,8 @@ package com.eygarxion.eygarsbosses.enderdragon.boss;
 
 import com.eygarxion.eygarsbosses.enderdragon.DragonConfig;
 import com.eygarxion.eygarsbosses.enderdragon.rig.AnimObserver;
+import com.eygarxion.eygarsbosses.enderdragon.rig.BodyLean;
+import com.eygarxion.eygarsbosses.enderdragon.rig.HeadAim;
 import com.eygarxion.eygarsbosses.enderdragon.rig.HitShape;
 import com.eygarxion.eygarsbosses.enderdragon.rig.HitShapeHolder;
 import com.eygarxion.eygarsbosses.enderdragon.rig.NeckStrike;
@@ -74,6 +76,24 @@ public final class DragonHitboxes {
     };
 
     private static final Seq DEATH_CRASH = s("death_crash", HOLD);
+    private static final Seq SPIT_STANDING = s("fireball_ground", ONCE);
+
+    /** How far one walk clip carries the dragon in model units, and how long the clip is. */
+    public static final double STRIDE = 62.0, STRIDE_TICKS = 38.0;
+
+    public static double walkSpeed(double perTick) {
+        double base = STRIDE / 16.0 * DragonConfig.scale() / STRIDE_TICKS;
+        return Mth.clamp(perTick / base, 0.5, 1.9);
+    }
+
+    public static double flapSpeed(double vy, double flat) {
+        double v = 0.92 + Math.max(0.0, vy) * 0.7 - Math.max(0.0, -vy) * 0.25;
+        return Mth.clamp(flat < 0.45 ? v + 0.22 : v, 0.8, 1.45);
+    }
+
+    private static Seq action(int act, int st) {
+        return act == DragonData.FIREBALL && DragonData.onGround(st) ? SPIT_STANDING : ACTION[act];
+    }
 
     private final EnderDragon d;
     private Rig.Pose pose;
@@ -82,9 +102,14 @@ public final class DragonHitboxes {
             lastAction = Integer.MIN_VALUE,
             lastTick = Integer.MIN_VALUE;
     private double moveT, actT, flapRate = 1.0;
-    private float aimYaw, aimPitch, bank, climb, lastYaw = Float.NaN;
-    private int[] aimBones, bankTail;
-    private int bHead = -1, bBody, bNeck2, bWingR, bWingL;
+    private final HeadAim aim = new HeadAim();
+    private final BodyLean lean = new BodyLean();
+    private float lastYaw = Float.NaN;
+    private int[] aimBones;
+    private int bHead = -1;
+    private Rig.Anim let;
+    private float[] letRot, letPos;
+    private double letT = 9;
     private NeckStrike strike;
     private final float[] strikeAt = new float[3];
 
@@ -158,13 +183,8 @@ public final class DragonHitboxes {
             pose = r.newPose();
             strike = new NeckStrike(r);
             bHead = r.bone("head");
-            bBody = r.bone("body");
-            bNeck2 = r.bone("neck2");
-            bWingR = r.bone("wing_r");
-            bWingL = r.bone("wing_l");
-            aimBones = new int[] {r.bone("neck4"), r.bone("neck5"), r.bone("neck6"), bHead};
-            bankTail =
-                    new int[] {r.bone("tail1"), r.bone("tail2"), r.bone("tail3"), r.bone("tail4")};
+            aimBones = new int[HeadAim.BONES.length];
+            for (int i = 0; i < aimBones.length; i++) aimBones[i] = r.bone(HeadAim.BONES[i]);
         }
         int packed = d.getEntityData().get(DragonData.STATE);
         int st = DragonData.id(packed);
@@ -179,21 +199,10 @@ public final class DragonHitboxes {
         double speed = 1.0;
         if (!newTick) {
         } else if (st == DragonData.WALK) {
-            double sp = Math.sqrt(Math.pow(d.getX() - d.xo, 2) + Math.pow(d.getZ() - d.zo, 2));
-            double base = 34.0 / 16.0 * DragonConfig.scale() / 32.0;
-            speed = Mth.clamp(sp / base, 0.55, 2.0);
+            speed = walkSpeed(Math.hypot(d.getX() - d.xo, d.getZ() - d.zo));
         } else if (st == DragonData.FLY) {
-            double vy = d.getY() - d.yo,
-                    hs = Math.sqrt(Math.pow(d.getX() - d.xo, 2) + Math.pow(d.getZ() - d.zo, 2));
-            double want =
-                    Mth.clamp(
-                            0.92
-                                    + Math.max(0.0, vy) * 0.7
-                                    + (hs < 0.45 ? 0.22 : 0.0)
-                                    - Math.max(0.0, -vy) * 0.25,
-                            0.8,
-                            1.45);
-            flapRate += (want - flapRate) * 0.2;
+            double flat = Math.hypot(d.getX() - d.xo, d.getZ() - d.zo);
+            flapRate += (flapSpeed(d.getY() - d.yo, flat) - flapRate) * 0.2;
             speed = flapRate;
         }
         if (newTick) lastSpeed = (float) speed;
@@ -225,8 +234,12 @@ public final class DragonHitboxes {
                             ? DEATH_CRASH
                             : MOVE[st];
             apply(r, pose, move, Math.max(0.0, moveT + pt * lastSpeed / 20.0 - MOVE_BLEND));
-            if (acting) apply(r, pose, ACTION[act], Math.max(0.0, actT + pt / 20.0 - ACTION_BLEND));
+            if (acting)
+                apply(r, pose, action(act, st), Math.max(0.0, actT + pt / 20.0 - ACTION_BLEND));
         }
+        if (newTick) letT += 1 / 20.0;
+        if (acting) hold(r, action(act, st), actT);
+        else letGo(letT + pt / 20.0);
         pose.fk();
         procedural(st, act, newTick);
         float bite = acting ? strikeWeight(act, (float) (actT + pt / 20.0 - ACTION_BLEND)) : 0;
@@ -274,116 +287,80 @@ public final class DragonHitboxes {
         part.zOld = old.z;
     }
 
-    private void procedural(int st, int act, boolean newTick) {
-        boolean dirty = false;
+    public static final double LET_GO = 0.25;
 
+    /**
+     * GeckoLib drops a finished action from one frame to the next, so the last pose is faded out.
+     */
+    private void hold(Rig r, Seq q, double t) {
+        Rig.Anim a = r.anim(P + q.first);
+        if (a != null && q.then != null && t - ACTION_BLEND > a.length) a = r.anim(P + q.then);
+        let = a;
+        letT = 0;
+        letRot = pose.rot.clone();
+        letPos = pose.pos.clone();
+    }
+
+    private void letGo(double t) {
+        if (let == null) return;
+        if (t >= LET_GO) {
+            let = null;
+            return;
+        }
+        float w = 1 - (float) Mth.smoothstep(t / LET_GO);
+        pose.blend(let, letRot, letPos, w);
+    }
+
+    /** Between the front teeth, null until the rig has run once. */
+    public Vec3 mouth() {
+        if (pose == null || bHead < 0) return null;
+        float[] p = new float[3];
+        pose.fromPivot(bHead, 0, -2.1f, -44f, p);
+        world.set(d.getX(), d.getY(), d.getZ(), d.getYRot(), DragonConfig.scale() / 16.0);
+        return world.world(p);
+    }
+
+    private void procedural(int st, int act, boolean newTick) {
+        Rig r = pose.rig;
         float y = d.getYRot();
         if (Float.isNaN(lastYaw)) lastYaw = y;
-        float rate = Mth.wrapDegrees(y - lastYaw);
-        if (newTick) lastYaw = y;
-        if (!newTick) {
-        } else if (DragonData.flying(st) && st != DragonData.TAKEOFF) {
-            float want = Mth.clamp(-rate * 3f, -38f, 38f) * Mth.DEG_TO_RAD;
-            bank += (want - bank) * 0.17f;
-            float vy = (float) (d.getY() - d.yo);
-            float wantClimb =
-                    (st == DragonData.FLY || st == DragonData.GLIDE)
-                            ? Mth.clamp(vy * 0.9f, -0.45f, 0.45f)
-                            : 0f;
-            climb += (wantClimb - climb) * 0.14f;
-        } else {
-            bank *= 0.7f;
-            climb *= 0.7f;
+        if (newTick) {
+            lean.follow(st, Mth.wrapDegrees(y - lastYaw), (float) (d.getY() - d.yo), 0.05f);
+            lastYaw = y;
         }
-        if (Math.abs(bank) + Math.abs(climb) > 1e-3f) {
-            pose.addRot(bBody, climb, 0, bank);
-            pose.addRot(bNeck2, 0, -bank * 0.3f, 0);
-            pose.addRot(bHead, 0, -bank * 0.25f, 0);
-            for (int t : bankTail) pose.addRot(t, 0, bank * 0.16f, 0);
-            pose.addRot(bWingR, 0, 0, bank * 0.22f);
-            pose.addRot(bWingL, 0, 0, bank * 0.22f);
-            dirty = true;
-        }
+        if (d.dragonDeathTime == 0) lean.apply((b, x, yy, z) -> pose.addRot(r.bone(b), x, yy, z));
+        if (!aim.idle())
+            for (int i = 0; i < aimBones.length; i++)
+                pose.addRot(
+                        aimBones[i], aim.pitch * HeadAim.SHARE[i], aim.yaw * HeadAim.SHARE[i], 0);
+        pose.fk();
+        if (!newTick) return;
 
         int tid = d.getEntityData().get(DragonData.TARGET);
         Entity t = tid >= 0 ? d.level().getEntity(tid) : null;
-        boolean wantAim =
-                t != null
-                        && (act == DragonData.FIREBALL
-                                || act == DragonData.BREATH_CHARGE
-                                || act == DragonData.BREATH_FIRE
-                                || st == DragonData.GROUND
-                                || st == DragonData.WALK
-                                || st == DragonData.HOVER
-                                || st == DragonData.ROAR
-                                || act == DragonData.GROUND_ROAR
-                                || st == DragonData.ULT_FIRE
-                                || st == DragonData.ULT_RISE);
-        if (act == DragonData.CLAW_R
-                || act == DragonData.CLAW_L
-                || act == DragonData.TAIL_WHIP
-                || act == DragonData.STOMP
-                || act == DragonData.BITE
-                || act == DragonData.GRAB
-                || act == DragonData.PIN) wantAim = false;
-        boolean ult = st == DragonData.ULT_FIRE;
         Vector3f jv = d.getEntityData().get(DragonData.JET);
-        boolean firing =
-                jv.y > DragonData.JET_NONE + 1
-                        && (act == DragonData.BREATH_FIRE
-                                || act == DragonData.STRAFE_FIRE
-                                || act == DragonData.BREATH_CHARGE
-                                || ult);
-        Vec3 aimAt = firing ? new Vec3(jv.x, jv.y, jv.z) : (t != null ? t.getEyePosition() : null);
-        if (firing) wantAim = true;
-        float wy = 0, wp = 0;
-        if (wantAim && aimAt != null && bHead >= 0) {
-            if (dirty) {
-                pose.fk();
-                dirty = false;
-            }
-            world.set(d.getX(), d.getY(), d.getZ(), d.getYRot(), DragonConfig.scale() / 16.0);
+        boolean firing = firing(st, act, jv);
+        Vec3 at = firing ? new Vec3(jv.x, jv.y, jv.z) : t != null ? t.getEyePosition() : null;
+        boolean on = at != null && (firing || HeadAim.wanted(st, act)) && d.dragonDeathTime == 0;
+        float oy = 0, op = 0;
+        if (on) {
+            world.set(d.getX(), d.getY(), d.getZ(), y, DragonConfig.scale() / 16.0);
             float[] hp = new float[3], tp = new float[3], fw = new float[3];
             pose.pivot(bHead, hp);
-            world.model(aimAt.x, aimAt.y, aimAt.z, tp);
+            world.model(at.x, at.y, at.z, tp);
             pose.dir(bHead, 0, 0, -1, fw);
-            float wx = tp[0] - hp[0], wyv = tp[1] - hp[1], wz = tp[2] - hp[2];
-            wy =
-                    Mth.wrapDegrees((yawOf(wx, wz) - yawOf(fw[0], fw[2])) * Mth.RAD_TO_DEG)
-                            * Mth.DEG_TO_RAD;
-            wp = pitchOf(wx, wyv, wz) - pitchOf(fw[0], fw[1], fw[2]);
-            boolean air = DragonData.flying(st);
-            float strength = (firing || act == DragonData.FIREBALL) ? 1f : 0.6f;
-            if (Math.abs(wy) > (air ? 1.2f : 1.6f)) {
-                wy = 0;
-                wp = 0;
-            } else {
-                float lim = air && !ult ? 0.7f : 1.1f;
-                wy = Mth.clamp(wy, -lim, lim) * strength;
-                wp =
-                        Mth.clamp(wp, ult ? -1.2f : (air ? -0.55f : -0.75f), air ? 0.4f : 0.6f)
-                                * strength;
-            }
+            float wx = tp[0] - hp[0], wy = tp[1] - hp[1], wz = tp[2] - hp[2];
+            oy = HeadAim.yawOf(wx, wz) - HeadAim.yawOf(fw[0], fw[2]);
+            op = HeadAim.pitchOf(wx, wy, wz) - HeadAim.pitchOf(fw[0], fw[1], fw[2]);
         }
-        float r = firing ? 0.27f : 0.15f;
-        if (newTick) {
-            aimYaw += Mth.clamp(wy - aimYaw, -r, r);
-            aimPitch += Mth.clamp(wp - aimPitch, -r * 0.8f, r * 0.8f);
-        }
-        if (Math.abs(aimYaw) + Math.abs(aimPitch) > 1e-3f) {
-            float[] share = {0.18f, 0.24f, 0.26f, 0.32f};
-            for (int i = 0; i < aimBones.length; i++)
-                pose.addRot(aimBones[i], aimPitch * share[i], aimYaw * share[i], 0);
-            dirty = true;
-        }
-        if (dirty) pose.fk();
+        aim.follow(on, oy, op, st, act, firing, 0.05f);
     }
 
-    private static float yawOf(float x, float z) {
-        return (float) Math.atan2(-x, -z);
-    }
-
-    private static float pitchOf(float x, float y, float z) {
-        return (float) Math.atan2(y, Math.sqrt(x * x + z * z));
+    public static boolean firing(int st, int act, Vector3f jet) {
+        return jet.y > DragonData.JET_NONE + 1
+                && (act == DragonData.BREATH_FIRE
+                        || act == DragonData.STRAFE_FIRE
+                        || act == DragonData.BREATH_CHARGE
+                        || st == DragonData.ULT_FIRE);
     }
 }

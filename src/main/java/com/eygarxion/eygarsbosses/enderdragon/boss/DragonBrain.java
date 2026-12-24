@@ -51,24 +51,18 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class DragonBrain {
-    static final int T_WAKE = 140, T_ROAR = 52, T_TAKEOFF = 44, T_LAND = 36, T_LAND_CONTACT = 17;
-    static final int T_FIREBALL = 20, T_FIREBALL_SPAWN = 9, T_CHARGE = 52, T_BREATH_END = 20;
-    static final int T_CLAW = 30,
-            T_CLAW_HIT = 12,
-            T_STOMP = 38,
-            T_STOMP_HIT = 20,
-            T_TAIL = 40,
-            T_TAIL_HIT = 21,
-            T_GROUND_ROAR = 52;
-    static final int TAKEOFF_LIFT = 13, TAKEOFF_SLAM = 15;
-    static final int T_CLAW_A = 11, T_CLAW_B = 15;
-    static final int T_PIN = 60, T_PIN_HIT = 16, T_PIN_RELEASE = 46;
+    static final int T_WAKE = 146, T_ROAR = 58, T_TAKEOFF = 50, T_LAND = 42, T_LAND_CONTACT = 17;
+    static final int T_FIREBALL = 23, T_FIREBALL_SPAWN = 12, T_CHARGE = 52, T_BREATH_END = 23;
+    static final int T_CLAW = 31, T_STOMP = 41, T_STOMP_HIT = 20, T_TAIL = 43, T_GROUND_ROAR = 55;
+    static final int TAKEOFF_LIFT = 16, TAKEOFF_SLAM = 18;
+    static final int T_CLAW_A = 13, T_CLAW_B = 17;
+    static final int T_PIN = 63, T_PIN_HIT = 16, T_PIN_RELEASE = 46;
     static final int T_BITE = 33, T_BITE_LOCK = 10, T_BITE_A = 13, T_BITE_B = 15;
-    static final int T_GRAB = 64, T_GRAB_THROW = 52;
+    static final int T_GRAB = 67, T_GRAB_THROW = 52;
     static final int T_TAIL_A = 13, T_TAIL_B = 23;
-    static final int T_SLAM = 44, T_SLAM_HIT = 21;
+    static final int T_SLAM = 47, T_SLAM_HIT = 22;
     static final int T_STRAFE_START = 12;
-    static final int T_ULT_RISE = 50, T_ULT_CHARGE = 120, T_ULT_BURST = 112, T_ULT_END = 32;
+    static final int T_ULT_RISE = 50, T_ULT_CHARGE = 120, T_ULT_BURST = 112, T_ULT_END = 38;
 
     private final EnderDragon d;
     private boolean initialised;
@@ -659,7 +653,7 @@ public class DragonBrain {
     }
 
     private void tickWake() {
-        if (stateTicks == 122) sound(SoundEvents.ENDER_DRAGON_GROWL, 5f, 0.55f);
+        if (stateTicks == 100) sound(SoundEvents.ENDER_DRAGON_GROWL, 5f, 0.55f);
         if (stateTicks >= 96 && target != null) turnTowards(target.position(), 1.6f);
         if (stateTicks >= T_WAKE) setState(DragonData.ROAR);
     }
@@ -671,7 +665,7 @@ public class DragonBrain {
 
     private void tickRoar() {
         if (target != null) turnTowards(target.position(), 2.0f);
-        if (stateTicks == 13) {
+        if (stateTicks == 16) {
             sound(SoundEvents.ENDER_DRAGON_GROWL, 8f, 0.75f);
             sound(SoundEvents.ENDER_DRAGON_AMBIENT, 6f, 0.5f);
         }
@@ -730,7 +724,7 @@ public class DragonBrain {
         }
         if (stateTicks >= TAKEOFF_LIFT) {
             double k = Math.min(1.0, (stateTicks - TAKEOFF_LIFT) / 12.0);
-            double p1 = strokePulse(stateTicks, 12, 21), p2 = strokePulse(stateTicks, 28, 39);
+            double p1 = strokePulse(stateTicks, 15, 26), p2 = strokePulse(stateTicks, 33, 43);
             Vec3 f = forward(d.getYRot()).scale(0.25 * k);
             d.move(
                     MoverType.SELF,
@@ -1719,6 +1713,8 @@ public class DragonBrain {
     }
 
     public Vec3 mouth() {
+        Vec3 m = hitboxes == null ? null : hitboxes.mouth();
+        if (m != null) return m;
         float[][] tbl = poseTable();
         return modelToWorld(d, tbl[8], d.getYRot());
     }
