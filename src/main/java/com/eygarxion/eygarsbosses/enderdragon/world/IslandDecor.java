@@ -13,8 +13,6 @@ import java.util.List;
 final class IslandDecor {
     private IslandDecor() {}
 
-    // ------------------------------------------------------------------ rocks
-
     /** A boulder or crag: an ellipsoid that leans and is eaten by noise, with dark layers. */
     record Rock(
             double x,
@@ -58,8 +56,6 @@ final class IslandDecor {
     }
 
     static final List<Rock> ROCKS = new ArrayList<>();
-
-    // ------------------------------------------------------------------ old dragon
 
     static final double BONES_ANGLE = 146.5;
     private static final double BU, BV, SKULL_X, SKULL_Z, SKULL_Y;
@@ -179,8 +175,6 @@ final class IslandDecor {
             v -= Math.sin(dir) * 3.5;
         }
     }
-
-    // ------------------------------------------------------------------ ruins
 
     private static final int GATE_Z = 80;
 

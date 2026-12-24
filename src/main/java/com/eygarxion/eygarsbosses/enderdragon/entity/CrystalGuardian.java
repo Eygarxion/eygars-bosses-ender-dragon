@@ -183,8 +183,6 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         modeTicks = 0;
     }
 
-    // ------------------------------------------------------------------ brain
-
     @Override
     protected void registerGoals() {}
 
@@ -356,8 +354,6 @@ public class CrystalGuardian extends Monster implements GeoEntity {
             t.knockback(knock, -v.x, -v.z);
         }
     }
-
-    // ------------------------------------------------------------------ grab
 
     private boolean grab(Player p) {
         if (p.isPassenger() || p.isVehicle() || p.isFallFlying()) return false;
@@ -533,8 +529,6 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         return null;
     }
 
-    // ------------------------------------------------------------------ flight
-
     private void steer(Vec3 to, double speed, double grip) {
         steer(to, speed, grip, Double.NaN);
     }
@@ -600,8 +594,6 @@ public class CrystalGuardian extends Monster implements GeoEntity {
 
     @Override
     protected void doPush(Entity e) {}
-
-    // ------------------------------------------------------------------ life
 
     @Override
     public boolean hurt(DamageSource src, float amount) {
@@ -753,8 +745,6 @@ public class CrystalGuardian extends Monster implements GeoEntity {
         if (dragon != null) setMode(FLY);
         setNoGravity(true);
     }
-
-    // ------------------------------------------------------------------ animation
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar r) {
