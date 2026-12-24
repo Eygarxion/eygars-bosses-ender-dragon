@@ -556,8 +556,9 @@ public class DragonBrain {
         }
         if (dying && state != DragonData.DEATH_FALL && state != DragonData.DEATH) {
             setAction(DragonData.NONE);
-            vy = 0;
+            vy = drift.y;
             if (isGrounded()) {
+                vy = 0;
                 setState(DragonData.DEATH);
                 d.setHealth(0.0f);
             } else {
@@ -630,6 +631,8 @@ public class DragonBrain {
         if (DragonData.onGround(state) || state == DragonData.LAND) pushOutEntities();
         d.yBodyRot = d.getYRot();
         d.yHeadRot = d.getYRot();
+        // the position goes out every tick, every third one as usual looks jerky at this size
+        d.hasImpulse = true;
         updateParts();
     }
 
@@ -661,8 +664,24 @@ public class DragonBrain {
     }
 
     private void turnTowards(Vec3 p, float rate) {
-        float want = yawTo(d.position(), p);
-        d.setYRot(Mth.approachDegrees(d.getYRot(), want, rate));
+        turnTo(yawTo(d.position(), p), rate);
+    }
+
+    private void turnTo(float want, float rate) {
+        float left = Mth.wrapDegrees(want - d.getYRot());
+        if (DragonData.onGround(state)) spin = Mth.clamp(left, -rate, rate);
+        else spin += (Mth.clamp(left * 0.2f, -rate, rate) - spin) * 0.3f;
+        d.setYRot(d.getYRot() + spin);
+    }
+
+    // What it moved and turned by in the last tick. In the air it has weight and does not change
+    // its way from one tick to the next.
+    private Vec3 drift = Vec3.ZERO;
+    private float spin;
+
+    private void soar(Vec3 want) {
+        drift = drift.lerp(want, 0.2);
+        d.move(MoverType.SELF, drift);
     }
 
     private void tickRoar() {
@@ -724,13 +743,14 @@ public class DragonBrain {
                     4.0 * sf(),
                     0.12);
         }
+        drift = Vec3.ZERO;
+        spin = 0;
         if (stateTicks >= TAKEOFF_LIFT) {
             double k = Math.min(1.0, (stateTicks - TAKEOFF_LIFT) / 12.0);
             double p1 = strokePulse(stateTicks, 15, 26), p2 = strokePulse(stateTicks, 33, 43);
             Vec3 f = forward(d.getYRot()).scale(0.25 * k);
-            d.move(
-                    MoverType.SELF,
-                    new Vec3(f.x, (0.30 * k + 0.78 * p1 + 0.66 * p2) * sf() + 0.03, f.z));
+            drift = new Vec3(f.x, (0.30 * k + 0.78 * p1 + 0.66 * p2) * sf() + 0.03, f.z);
+            d.move(MoverType.SELF, drift);
         }
         if (stateTicks >= T_TAKEOFF) {
             waypoint = null;
@@ -788,19 +808,18 @@ public class DragonBrain {
         Vec3 to = new Vec3(dest.x - pos.x, wantY - pos.y, dest.z - pos.z);
         double len = to.length();
         if (len > 1e-3) {
-            Vec3 step = to.scale(Math.min(speed, len) / len);
-            d.move(MoverType.SELF, new Vec3(step.x, Mth.clamp(step.y, -1.1, 0.8), step.z));
-            if (hd > 1.5) d.setYRot(Mth.approachDegrees(d.getYRot(), yawTo(pos, dest), 5f));
+            Vec3 step = to.scale(Math.min(speed / len, 0.12));
+            soar(new Vec3(step.x, Mth.clamp(step.y, -1.1, 0.8), step.z));
+            if (hd > 1.5) turnTo(yawTo(pos, dest), 5f);
         }
         return Math.sqrt(hd * hd + Math.pow(wantY - pos.y, 2));
     }
 
     private double flyTowards(Vec3 dest, double speed, float turnRate) {
         Vec3 pos = d.position();
-        d.setYRot(Mth.approachDegrees(d.getYRot(), yawTo(pos, dest), turnRate));
+        turnTo(yawTo(pos, dest), turnRate);
         Vec3 f = forward(d.getYRot()).scale(speed);
-        double dy = Mth.clamp((dest.y - pos.y) * 0.07, -0.55, 0.6);
-        d.move(MoverType.SELF, new Vec3(f.x, dy, f.z));
+        soar(new Vec3(f.x, Mth.clamp((dest.y - pos.y) * 0.07, -0.55, 0.6), f.z));
         return Math.sqrt(Math.pow(dest.x - pos.x, 2) + Math.pow(dest.z - pos.z, 2));
     }
 
@@ -828,12 +847,11 @@ public class DragonBrain {
             double dist = glideTo(above, speed * 1.0, 30 * sf());
             if (state != DragonData.FLY) setState(DragonData.FLY);
             approachTicks++;
-            if (dist < 2.0 || approachTicks > 300) {
+            if (dist < 4 || approachTicks > 300) {
                 approachLanding = false;
                 approachTicks = 0;
-                if (dist >= 2.0)
+                if (dist >= 4)
                     landingSpot = new Vec3(d.getX(), surfaceY(d.getX(), d.getZ()), d.getZ());
-                landStartY = d.getY();
                 setState(DragonData.LAND);
             }
             return;
@@ -845,12 +863,7 @@ public class DragonBrain {
         if (action == DragonData.FIREBALL && target != null) {
             turnTowards(target.position(), 4f);
             Vec3 f = forward(d.getYRot()).scale(speed * 0.55);
-            d.move(
-                    MoverType.SELF,
-                    new Vec3(
-                            f.x,
-                            Mth.clamp((target.getY() + 24 - d.getY()) * 0.03, -0.3, 0.3),
-                            f.z));
+            soar(f.add(0, Mth.clamp((target.getY() + 24 - d.getY()) * 0.03, -0.3, 0.3), 0));
             return;
         }
 
@@ -859,11 +872,9 @@ public class DragonBrain {
                 spitsLeft--;
                 if (state == DragonData.GLIDE) setState(DragonData.FLY);
                 setAction(DragonData.FIREBALL);
-            } else {
-                turnTowards(target.position(), 3f);
-                Vec3 f = forward(d.getYRot()).scale(speed * 0.7);
-                d.move(MoverType.SELF, f);
             }
+            turnTowards(target.position(), 3f);
+            soar(forward(d.getYRot()).scale(speed * 0.7));
             return;
         }
         waypointTicks++;
@@ -990,11 +1001,11 @@ public class DragonBrain {
 
         Vec3 dir = strafeB.subtract(strafeA).multiply(1, 0, 1).normalize();
         float want = (float) (Mth.atan2(-dir.x, dir.z) * Mth.RAD_TO_DEG);
-        d.setYRot(Mth.approachDegrees(d.getYRot(), want, 4f));
+        turnTo(want, 4f);
         if (state != DragonData.FLY) setState(DragonData.FLY);
         double h = strafeHeight(d.position());
         Vec3 f = forward(d.getYRot()).scale(speed * 1.1);
-        d.move(MoverType.SELF, new Vec3(f.x, Mth.clamp((h - d.getY()) * 0.1, -0.5, 0.5), f.z));
+        soar(new Vec3(f.x, Mth.clamp((h - d.getY()) * 0.1, -0.5, 0.5), f.z));
         Vec3 along = d.position().subtract(strafeA).multiply(1, 0, 1);
         double prog = along.dot(dir) / strafeB.subtract(strafeA).multiply(1, 0, 1).length();
         if (action == DragonData.NONE && prog > -0.08) setAction(DragonData.STRAFE_START);
@@ -1091,7 +1102,7 @@ public class DragonBrain {
                 dist > 0.01
                         ? toP.normalize().scale(Math.min(hoverPhase == 0 ? 0.9 : 0.08, dist * 0.12))
                         : Vec3.ZERO;
-        d.move(MoverType.SELF, mv.add(0, Math.sin(d.tickCount * 0.3) * 0.03, 0));
+        soar(mv.add(0, Math.sin(d.tickCount * 0.3) * 0.05, 0));
         turnTowards(target.position(), hoverPhase == 0 ? 5f : 1.6f);
 
         if (hoverPhase == 0 && (dist < 3.5 || stateTicks > 110)) {
@@ -1103,22 +1114,24 @@ public class DragonBrain {
         }
     }
 
-    private double landStartY;
+    private Vec3 landFrom, landSpeed;
 
     private void tickLand() {
         if (landingSpot == null)
             landingSpot = new Vec3(d.getX(), surfaceY(d.getX(), d.getZ()), d.getZ());
-        double gy = landingSpot.y;
+        if (stateTicks == 1) {
+            landFrom = d.position();
+            landSpeed = drift.scale(T_LAND_CONTACT);
+            drift = Vec3.ZERO;
+        }
         if (stateTicks <= T_LAND_CONTACT) {
+            // comes in with the speed it has and touches down without any
             double k = stateTicks / (double) T_LAND_CONTACT;
-            k = k * k * (3 - 2 * k);
-            double y = landStartY + (gy - landStartY) * k;
-            Vec3 f = forward(d.getYRot()).scale(0.25 * (1 - k));
-            d.setPos(d.getX() + f.x, y, d.getZ() + f.z);
+            Vec3 p = landFrom.lerp(landingSpot, k * k * (3 - 2 * k));
+            d.setPos(p.add(landSpeed.scale(k * (1 - k) * (1 - k))));
             if (target != null) turnTowards(target.position(), 2f);
         }
         if (stateTicks == T_LAND_CONTACT) {
-            d.setPos(d.getX(), gy, d.getZ());
             sound(SoundEvents.GENERIC_EXPLODE.value(), 2.5f, 0.5f);
             sound(SoundEvents.ENDER_DRAGON_FLAP, 6f, 0.5f);
             impactDamage(
@@ -1988,9 +2001,7 @@ public class DragonBrain {
 
     private void hoverAt(Vec3 p, double maxSpeed) {
         Vec3 to = p.subtract(d.position());
-        double dist = to.length();
-        if (dist > 0.05)
-            d.move(MoverType.SELF, to.normalize().scale(Math.min(maxSpeed, dist * 0.08)));
+        soar(to.scale(Math.min(maxSpeed / Math.max(0.01, to.length()), 0.08)));
     }
 
     // Only runs every 5 ticks during the ultimate, so the wide search is fine.
@@ -2142,15 +2153,17 @@ public class DragonBrain {
         vy = Math.max(vy - 0.06, -1.6);
         double g = groundAt(d.level(), d.getX(), d.getZ(), d.getY() + 1);
         double ny = d.getY() + vy;
-        Vec3 f = forward(d.getYRot()).scale(0.18);
+        spin *= 0.92f;
+        d.setYRot(d.getYRot() + spin);
+        drift = drift.lerp(forward(d.getYRot()).scale(0.18), 0.2);
         if (!Double.isNaN(g) && ny <= g) {
-            d.setPos(d.getX() + f.x, g, d.getZ() + f.z);
+            d.setPos(d.getX() + drift.x, g, d.getZ() + drift.z);
             sound(SoundEvents.GENERIC_EXPLODE.value(), 3f, 0.4f);
             d.getEntityData().set(DragonData.CRASHED, true);
             setState(DragonData.DEATH);
             d.setHealth(0.0f);
         } else {
-            d.setPos(d.getX() + f.x, ny, d.getZ() + f.z);
+            d.setPos(d.getX() + drift.x, ny, d.getZ() + drift.z);
             if (stateTicks > 400) {
                 setState(DragonData.DEATH);
                 d.setHealth(0.0f);
