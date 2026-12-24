@@ -33,6 +33,7 @@ import software.bernie.geckolib.util.RenderUtil;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,11 +62,21 @@ public final class DragonProcedural {
         float step, lastTime = Float.NaN;
         Vec3 jet;
         int action = Integer.MIN_VALUE;
-        float actionStart;
+        float actionStart, bent;
         Rig.Pose pose;
         NeckStrike strike;
-        final Map<GeoBone, float[]> held = new HashMap<>();
-        float heldAt;
+        // where the last frame had the bones of an action, and the pose that fades out
+        final Map<GeoBone, float[]> held = new HashMap<>(), let = new HashMap<>();
+        int holding;
+        float letAt;
+        // how far the ground moves the feet, the joints of the tail and the wings right now
+        final float[] foot = new float[4], wing = new float[2];
+        final Vec3[] brace = new Vec3[4], tail = new Vec3[TAIL.length + 1];
+
+        Smooth() {
+            Arrays.fill(brace, Vec3.ZERO);
+            Arrays.fill(tail, Vec3.ZERO);
+        }
     }
 
     static final Map<Integer, Smooth> SMOOTH = new HashMap<>();
@@ -91,67 +102,23 @@ public final class DragonProcedural {
 
         blink(c, st, d);
 
-        if (d.dragonDeathTime == 0) {
-            fadeAction(c, sm, d, act, time);
-            lean(c, sm, d, st);
-        }
+        fadeAction(c, sm, d, act, time);
+        lean(c, sm, d, st);
         aim(c, sm, d, st, act);
+        boolean alive = d.dragonDeathTime == 0 && st != DragonData.DEATH;
         boolean grounded =
-                DragonData.onGround(st) || (st == DragonData.LAND) || (st == DragonData.TAKEOFF);
-        if (grounded && st != DragonData.DEATH && DragonConfig.cb(DragonConfig.LEG_IK, true)) {
-            Map<GeoBone, float[]> snap = new HashMap<>();
-            for (GeoBone b : model.getAnimationProcessor().getRegisteredBones())
-                snap.put(
-                        b,
-                        new float[] {
-                            b.getRotX(),
-                            b.getRotY(),
-                            b.getRotZ(),
-                            b.getPosX(),
-                            b.getPosY(),
-                            b.getPosZ()
-                        });
-            float bodyPitch = sm.bodyPitch, bodyRoll = sm.bodyRoll, drop = sm.drop;
-            boolean okIk;
-            try {
-                terrainIK(c, sm, d, st);
-                okIk = sane(c, d);
-            } catch (RuntimeException ex) {
-                okIk = false;
-            }
-            if (!okIk) {
-                for (var en : snap.entrySet()) {
-                    float[] v = en.getValue();
-                    en.getKey().setRotX(v[0]);
-                    en.getKey().setRotY(v[1]);
-                    en.getKey().setRotZ(v[2]);
-                    en.getKey().setPosX(v[3]);
-                    en.getKey().setPosY(v[4]);
-                    en.getKey().setPosZ(v[5]);
-                }
-                sm.bodyPitch = bodyPitch;
-                sm.bodyRoll = bodyRoll;
-                sm.drop = drop;
-                if (!warnedIk) {
-                    warnedIk = true;
-                    EygarsEnderDragon.LOG.warn(
-                            "terrain IK result rejected (kept the animated pose)");
-                }
-            }
-        }
-        if (DragonConfig.cb(DragonConfig.OBSTACLE_BENDING, true) && d.dragonDeathTime == 0) {
-            bendTail(c);
-            bendWings(c);
-        }
-        if (!grounded || st == DragonData.DEATH || !DragonConfig.cb(DragonConfig.LEG_IK, true)) {
-            sm.drop -= sm.drop * ease(0.2f, sm);
-            GeoBone root = c.bone("root");
-            if (root != null) root.setPosY(sm.drop);
-        }
+                DragonData.onGround(st) || st == DragonData.LAND || st == DragonData.TAKEOFF;
+        terrainIK(c, sm, st, alive && grounded && DragonConfig.cb(DragonConfig.LEG_IK, true));
+        boolean bend = alive && DragonConfig.cb(DragonConfig.OBSTACLE_BENDING, true);
+        drapeTail(c, sm, bend);
+        liftWings(c, sm, bend);
         strike(c, sm, d, act, time);
         captureMouth(c, d);
         burn(c, model, d, pt);
         nanGuard(model, sm);
+        // GeckoLib leaves a bone alone in the next frame when somebody else has moved it. What we
+        // added here would then pile up on every bone that the running clip has no keys for.
+        for (GeoBone b : model.getAnimationProcessor().getRegisteredBones()) b.resetStateChanges();
     }
 
     static final String[] CARRY = {"root", "body", "chest"};
@@ -163,10 +130,12 @@ public final class DragonProcedural {
             sm.action = packed;
             sm.actionStart = time;
         }
-        if (d.dragonDeathTime > 0) return;
         float t = (time - sm.actionStart) / 20f - (float) DragonHitboxes.ACTION_BLEND;
-        float w = DragonHitboxes.strikeWeight(act, t);
-        if (w <= 0) return;
+        boolean biting = act == DragonData.BITE || act == DragonData.GRAB;
+        // called off in the middle of a bite: the neck still has to come back
+        sm.bent =
+                biting ? DragonHitboxes.strikeWeight(act, t) : Math.max(0, sm.bent - sm.step / 15f);
+        if (sm.bent <= 0) return;
         if (sm.strike == null) {
             Rig rig = Rig.get(DragonHitboxes.RIG, DragonHitboxes.ANIM_FILE);
             if (rig == null) return;
@@ -179,7 +148,7 @@ public final class DragonProcedural {
         sm.pose.fk();
         Vector3f at = d.getEntityData().get(DragonData.BITE_AT);
         Vector3f m = c.model(new Vec3(at.x, at.y, at.z)).mul(16f);
-        sm.strike.apply(sm.pose, new float[] {m.x, m.y, m.z}, w);
+        sm.strike.apply(sm.pose, new float[] {m.x, m.y, m.z}, sm.bent);
         for (int b : sm.strike.bones()) {
             GeoBone g = c.bone(rig.boneName(b));
             if (g == null) continue;
@@ -215,22 +184,6 @@ public final class DragonProcedural {
         if (dir.lengthSqr() < 1e-8 || !Double.isFinite(dir.x + dir.y + dir.z)) return;
         dir = dir.normalize();
         DragonRenderer.MOUTH.put(d.getId(), new Vec3[] {tip.add(dir.scale(0.3)), dir});
-    }
-
-    static boolean warnedIk;
-
-    static boolean sane(Ctx c, EnderDragon d) {
-        double lim = 40.0 * c.scale / 1.6;
-        for (String n :
-                new String[] {
-                    "body", "head", "fleg_foot_r", "fleg_foot_l", "hleg_foot_r", "hleg_foot_l"
-                }) {
-            GeoBone b = c.bone(n);
-            if (b == null) continue;
-            Vec3 w = c.world(c.pivot(b));
-            if (!Double.isFinite(w.x + w.y + w.z) || w.distanceTo(c.pos) > lim) return false;
-        }
-        return true;
     }
 
     static final int BURN_START = DragonAccess.BURN_START, BURN_TICKS = DragonAccess.BURN_TICKS;
@@ -319,6 +272,9 @@ public final class DragonProcedural {
             sm.aim.clear();
             sm.lean.clear();
             sm.bodyPitch = sm.bodyRoll = sm.drop = 0f;
+            Arrays.fill(sm.foot, 0);
+            Arrays.fill(sm.brace, Vec3.ZERO);
+            Arrays.fill(sm.tail, Vec3.ZERO);
             sm.lastYaw = Float.NaN;
             bad = true;
         }
@@ -436,35 +392,23 @@ public final class DragonProcedural {
         }
     }
 
-    /** The other half of {@link DragonHitboxes#LET_GO}: what an action moved comes back slowly. */
+    /**
+     * The other half of {@link DragonHitboxes#LET_GO}: what an action moved comes back slowly, or
+     * goes over into the next action.
+     */
     static void fadeAction(Ctx c, Smooth sm, EnderDragon d, int act, float time) {
-        if (act != DragonData.NONE) {
-            sm.held.clear();
-            for (String n : AnimObserverImpl.actionBones(d)) {
-                GeoBone b = c.bone(n);
-                if (b == null) continue;
-                sm.held.put(
-                        b,
-                        new float[] {
-                            b.getRotX(),
-                            b.getRotY(),
-                            b.getRotZ(),
-                            b.getPosX(),
-                            b.getPosY(),
-                            b.getPosZ()
-                        });
-            }
-            sm.heldAt = time;
-            return;
+        int packed = d.getEntityData().get(DragonData.ACTION);
+        if (packed != sm.holding) {
+            sm.holding = packed;
+            sm.let.clear();
+            sm.let.putAll(sm.held);
+            sm.letAt = time;
         }
-        if (sm.held.isEmpty()) return;
-        float t = (time - sm.heldAt) / 20f / (float) DragonHitboxes.LET_GO;
-        if (t >= 1 || t < 0) {
-            sm.held.clear();
-            return;
-        }
+        float t = (time - sm.letAt) / 20f / (float) DragonHitboxes.LET_GO;
+        if (t >= 1 || t < 0) sm.let.clear();
         float w = 1 - (float) Mth.smoothstep(t);
-        sm.held.forEach(
+        sm.held.clear();
+        sm.let.forEach(
                 (b, o) -> {
                     b.updateRotation(
                             Mth.lerp(w, b.getRotX(), o[0]),
@@ -474,7 +418,16 @@ public final class DragonProcedural {
                             Mth.lerp(w, b.getPosX(), o[3]),
                             Mth.lerp(w, b.getPosY(), o[4]),
                             Mth.lerp(w, b.getPosZ(), o[5]));
+                    hold(sm, b);
                 });
+        if (act == DragonData.NONE) return;
+        for (String n : AnimObserverImpl.actionBones(d)) hold(sm, c.bone(n));
+    }
+
+    private static void hold(Smooth sm, GeoBone b) {
+        if (b == null) return;
+        float[] o = {b.getRotX(), b.getRotY(), b.getRotZ(), b.getPosX(), b.getPosY(), b.getPosZ()};
+        sm.held.put(b, o);
     }
 
     static void lean(Ctx c, Smooth sm, EnderDragon d, int st) {
@@ -561,22 +514,29 @@ public final class DragonProcedural {
 
     static final float ANKLE = 6.67f / 16f;
 
-    static void terrainIK(Ctx c, Smooth sm, EnderDragon d, int st) {
+    /** Puts the feet on the ground that is really there, the clips were made for a flat floor. */
+    static void terrainIK(Ctx c, Smooth sm, int st, boolean on) {
         float s = c.scale;
         double baseY = c.pos.y;
-        double[] dy = new double[4], lift = new double[4], ground = new double[4];
+        double[] dy = new double[4], y = new double[4];
         boolean[] ok = new boolean[4];
-
+        Matrix3f[] flat = new Matrix3f[4];
+        // while it takes off or comes down the legs belong to the clip
+        double under = DragonBrain.groundAt(c.level, c.pos.x, c.pos.z, baseY + 3 * s);
+        double near =
+                !on || Double.isNaN(under) ? 0 : 1 - Mth.clamp((baseY - under) / (1.5 * s), 0, 1);
         for (int i = 0; i < 4; i++) {
             GeoBone foot = c.bone(LEGS[i][3]);
             if (foot == null) return;
+            flat[i] = normalise(get3(c.matrix(foot)));
             Vec3 fw = c.world(c.pivot(foot));
-            lift[i] = Math.max(0.0, (fw.y - baseY) - ANKLE * s);
-            double g = DragonBrain.groundAt(c.level, fw.x, fw.z, baseY + 3.0 * s);
-            if (Double.isNaN(g) || g < baseY - 3.5 * s) continue;
-            ok[i] = true;
-            ground[i] = g;
-            dy[i] = Mth.clamp(g - baseY, -2.5 * s, 2.0 * s);
+            y[i] = fw.y;
+            double g = DragonBrain.groundAt(c.level, fw.x, fw.z, baseY + 3 * s);
+            ok[i] = near > 0 && g >= baseY - 3.5 * s;
+            if (ok[i]) dy[i] = Mth.clamp(g - baseY, -2.5 * s, 2.0 * s) * near;
+            double want = ok[i] ? g - baseY + Math.max(0, baseY + ANKLE * s - fw.y) : 0;
+            // over the edge of a block in a few frames, not in one
+            sm.foot[i] += (float) (want * near - sm.foot[i]) * ease(0.25f, sm);
         }
 
         double front = avg(dy, ok, 0, 1),
@@ -599,49 +559,43 @@ public final class DragonProcedural {
         sm.bodyPitch += (wantPitch - sm.bodyPitch) * ease(follow, sm);
         sm.bodyRoll += (wantRoll - sm.bodyRoll) * ease(follow, sm);
         sm.drop += (wantDrop - sm.drop) * ease(st == DragonData.WAKE ? 0.03f : 0.2f, sm);
-        GeoBone body = c.bone("body"), root = c.bone("root");
-        if (body != null) {
-            body.setRotX(body.getRotX() + sm.bodyPitch);
-            body.setRotZ(body.getRotZ() + sm.bodyRoll);
-        }
-
+        turn(c.bone("body"), sm.bodyPitch, 0, sm.bodyRoll);
+        GeoBone root = c.bone("root");
         if (root != null) root.setPosY(sm.drop);
+        boolean moved =
+                Math.abs(sm.bodyPitch) + Math.abs(sm.bodyRoll) > 1e-4f || Math.abs(sm.drop) > 0.01f;
 
         for (int i = 0; i < 4; i++) {
-            if (!ok[i]) continue;
             GeoBone up = c.bone(LEGS[i][0]),
                     mid = c.bone(LEGS[i][1]),
                     low = c.bone(LEGS[i][2]),
                     foot = c.bone(LEGS[i][3]);
             if (up == null || mid == null || low == null) continue;
-            Matrix3f footRotBefore = normalise(get3(c.matrix(foot)));
-            Vector3f H = c.pivot(up);
+            Vector3f hip = c.pivot(up);
             Vec3 fw = c.world(c.pivot(foot));
-            double wantAnkleY = ground[i] + ANKLE * s + lift[i];
-            Vec3 targetW = new Vec3(fw.x, wantAnkleY, fw.z);
-
-            Vec3 probe = new Vec3(fw.x, wantAnkleY + 0.25, fw.z);
-            if (solid(c.level, probe) || ground[i] - baseY > 1.6 * s) {
-                Vec3 hw = c.world(H);
-                Vec3 dir = new Vec3(fw.x - hw.x, 0, fw.z - hw.z);
-                double L = dir.length();
-                if (L > 1e-3) {
-                    dir = dir.scale(1 / L);
-                    double braceY = baseY + 1.1 * s;
-                    double t = 0;
-                    for (; t < L + 1.0; t += 0.15) {
-                        if (solid(c.level, new Vec3(hw.x + dir.x * t, braceY, hw.z + dir.z * t)))
-                            break;
-                    }
-                    double back = Math.max(0, t - 0.5);
-                    targetW = new Vec3(hw.x + dir.x * back, braceY, hw.z + dir.z * back);
-                }
-            }
-            twoBone(c, up, mid, foot, H, c.model(targetW));
-
-            Matrix3f parentNow = normalise(get3(c.matrix(low)));
-            setLocal(foot, new Matrix3f(parentNow).transpose().mul(footRotBefore));
+            Vec3 to = new Vec3(fw.x, y[i] + sm.foot[i], fw.z);
+            Vec3 brace = ok[i] ? againstWall(c, c.world(hip), to, baseY, dy[i]) : Vec3.ZERO;
+            sm.brace[i] = sm.brace[i].lerp(brace, ease(0.12f, sm));
+            if (!moved && Math.abs(sm.foot[i]) + sm.brace[i].length() < 2e-3) continue;
+            twoBone(c, up, mid, foot, hip, c.model(to.add(sm.brace[i])));
+            setLocal(foot, normalise(get3(c.matrix(low))).transpose().mul(flat[i]));
         }
+    }
+
+    /** From where a foot should go to where it can lean on the wall that is in its way. */
+    private static Vec3 againstWall(Ctx c, Vec3 hip, Vec3 to, double baseY, double dy) {
+        float s = c.scale;
+        if (!solid(c.level, to.add(0, 0.25, 0)) && dy <= 1.6 * s) return Vec3.ZERO;
+        Vec3 dir = new Vec3(to.x - hip.x, 0, to.z - hip.z);
+        double far = dir.length();
+        if (far < 1e-3) return Vec3.ZERO;
+        dir = dir.scale(1 / far);
+        double braceY = baseY + 1.1 * s, t = 0;
+        while (t < far + 1
+                && !solid(c.level, new Vec3(hip.x + dir.x * t, braceY, hip.z + dir.z * t)))
+            t += 0.15;
+        double back = Math.max(0, t - 0.5);
+        return new Vec3(hip.x + dir.x * back, braceY, hip.z + dir.z * back).subtract(to);
     }
 
     static double avg(double[] v, boolean[] ok, int a, int b) {
@@ -685,59 +639,137 @@ public final class DragonProcedural {
         return (float) Math.acos(Mth.clamp(d, -1f, 1f));
     }
 
-    static void bendTail(Ctx c) {
-        for (int i = 1; i < TAIL.length; i++) {
-            GeoBone seg = c.bone(TAIL[i - 1]);
-            GeoBone next = c.bone(TAIL[i]);
-            if (seg == null || next == null) continue;
-            if (!solid(c.level, c.world(c.pivot(next)))) continue;
-            float baseY = seg.getRotY(), baseX = seg.getRotX();
-            boolean freed = false;
-            for (int k = 1; k <= 6 && !freed; k++) {
-                float a = k * 0.12f;
-                for (float sign : new float[] {1f, -1f}) {
-                    seg.setRotY(baseY + sign * a);
-                    if (!solid(c.level, c.world(c.pivot(next)))) {
-                        freed = true;
-                        break;
-                    }
-                }
-                if (!freed) {
-                    seg.setRotY(baseY);
-                    seg.setRotX(baseX - a);
-                    if (!solid(c.level, c.world(c.pivot(next)))) freed = true;
-                    else seg.setRotX(baseX);
-                }
+    /**
+     * Lays the tail over the ground and around walls. Every joint takes its neighbours along and
+     * all of them follow with a delay, otherwise the tail trembles at the edge of each block.
+     */
+    static void drapeTail(Ctx c, Smooth sm, boolean on) {
+        int n = TAIL.length;
+        GeoBone[] b = new GeoBone[n];
+        Vector3f[] at = new Vector3f[n + 1];
+        Matrix3f[] turned = new Matrix3f[n];
+        for (int i = 0; i < n; i++) {
+            b[i] = c.bone(TAIL[i]);
+            if (b[i] == null) return;
+            at[i] = c.pivot(b[i]);
+            turned[i] = normalise(get3(c.matrix(b[i])));
+        }
+        GeoBone end = b[n - 1];
+        at[n] = c.point(end, end.getPivotX(), end.getPivotY(), end.getPivotZ() + 17);
+
+        Vec3[] want = new Vec3[n + 1];
+        double most = 0;
+        for (int i = 1; i <= n; i++) {
+            want[i] = on ? outOfTheWay(c, c.world(at[i]), i, sm.tail[i]) : Vec3.ZERO;
+        }
+        for (int i = 1; i <= n; i++) {
+            Vec3 w = want[i];
+            for (int j = 1; j <= n; j++) {
+                Vec3 o = want[j].scale(Math.max(0, 1 - 0.25 * Math.abs(i - j)));
+                if (o.lengthSqr() > w.lengthSqr()) w = o;
             }
+            sm.tail[i] = sm.tail[i].lerp(w, ease(0.12f, sm));
+            most = Math.max(most, sm.tail[i].length());
+        }
+        if (most < 2e-3) return;
+
+        Vector3f from = new Vector3f(at[0]);
+        Matrix3f parent = normalise(get3(c.matrix(b[0].getParent())));
+        for (int i = 0; i < n; i++) {
+            Vec3 m = sm.tail[i + 1];
+            Vector3f to = new Vector3f((float) m.x, (float) m.y, (float) m.z);
+            c.toModel.transformDirection(to).add(at[i + 1]);
+            Quaternionf q =
+                    new Quaternionf()
+                            .rotationTo(
+                                    at[i + 1].sub(at[i], new Vector3f()),
+                                    to.sub(from, new Vector3f()));
+            Matrix3f now = new Matrix3f().rotation(q).mul(turned[i]);
+            setLocal(b[i], parent.transpose().mul(now));
+            parent = now;
+            from = to;
         }
     }
 
-    static void bendWings(Ctx c) {
-        for (String side : new String[] {"r", "l"}) {
-            GeoBone root = c.bone("wing_" + side);
-            if (root == null) continue;
-            String[] probes = {
-                "wing_hand_" + side,
-                "wing_f1t_" + side,
-                "wing_f2t_" + side,
-                "wing_f3t_" + side,
-                "wing_f4t_" + side,
-                "wing_fore_" + side
-            };
-            float sg = side.equals("r") ? 1f : -1f;
-            float base = root.getRotZ();
-            for (int k = 0; k <= 7; k++) {
-                root.setRotZ(base + sg * k * 0.11f);
-                boolean hit = false;
-                for (String p : probes) {
-                    GeoBone b = c.bone(p);
-                    if (b != null && solid(c.level, c.world(c.pivot(b)))) {
-                        hit = true;
-                        break;
-                    }
-                }
-                if (!hit) break;
+    /** How far a joint of the tail has to go to be out of the ground or out of a wall. */
+    private static Vec3 outOfTheWay(Ctx c, Vec3 p, int joint, Vec3 last) {
+        double thick = (8.5 - 0.6 * joint) / 16 * c.scale;
+        double x = floorBelow(c.level, p, 3 * c.scale) + thick - p.y;
+        // comes in gently instead of with a corner at zero
+        double up = x < -0.25 ? 0 : x > 0.25 ? x : (x + 0.25) * (x + 0.25);
+        Vec3 q = p.add(0, up, 0);
+        if (!solid(c.level, q)) return new Vec3(0, up, 0);
+        Vec3 best = Vec3.ZERO;
+        double cost = Double.MAX_VALUE;
+        for (int k = 0; k < 16; k++) {
+            Vec3 dir = new Vec3(Math.cos(k * Math.PI / 8), 0, Math.sin(k * Math.PI / 8));
+            for (double r = 0.5; r <= 4; r += 0.5) {
+                if (solid(c.level, q.add(dir.scale(r)))) continue;
+                // rather stays on the side it is on
+                double v = r - 0.8 * dir.dot(last.multiply(1, 0, 1).normalize());
+                if (v < cost) best = dir.scale(r + 0.3);
+                cost = Math.min(cost, v);
+                break;
             }
         }
+        return best.add(0, up, 0);
+    }
+
+    /** Highest ground around a point, with a ramp in front of every step. */
+    private static double floorBelow(Level l, Vec3 p, double climb) {
+        double best = Double.NEGATIVE_INFINITY;
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        int bx = Mth.floor(p.x), bz = Mth.floor(p.z), top = Mth.floor(p.y + climb);
+        for (int x = bx - 1; x <= bx + 1; x++)
+            for (int z = bz - 1; z <= bz + 1; z++) {
+                double dx = Math.max(0, Math.max(x - p.x, p.x - x - 1));
+                double dz = Math.max(0, Math.max(z - p.z, p.z - z - 1));
+                for (int y = top; y > top - 12; y--) {
+                    var s = l.getBlockState(at.set(x, y, z));
+                    if (s.isAir()) continue;
+                    var shape = s.getCollisionShape(l, at);
+                    if (shape.isEmpty()) continue;
+                    // solid up here already: a wall, nothing to climb
+                    if (y == top) break;
+                    double h = y + shape.max(Direction.Axis.Y);
+                    best = Math.max(best, h - 1.5 * Math.hypot(dx, dz));
+                    break;
+                }
+            }
+        return best;
+    }
+
+    /** Raises a wing that would cut into the ground. */
+    static void liftWings(Ctx c, Smooth sm, boolean on) {
+        for (int i = 0; i < 2; i++) {
+            String side = i == 0 ? "_r" : "_l";
+            GeoBone root = c.bone("wing" + side);
+            if (root == null) continue;
+            float base = root.getRotZ(), g = i == 0 ? 1 : -1, want = 0;
+            if (on && wingHits(c, side)) {
+                float low = 0;
+                want = 0.77f;
+                for (int k = 0; k < 6; k++) {
+                    float mid = (low + want) / 2;
+                    root.setRotZ(base + g * mid);
+                    if (wingHits(c, side)) low = mid;
+                    else want = mid;
+                }
+            }
+            sm.wing[i] += (want - sm.wing[i]) * ease(0.12f, sm);
+            root.setRotZ(base + g * sm.wing[i]);
+        }
+    }
+
+    private static final String[] WING_PROBES = {
+        "wing_hand", "wing_f1t", "wing_f2t", "wing_f3t", "wing_f4t", "wing_fore"
+    };
+
+    private static boolean wingHits(Ctx c, String side) {
+        for (String n : WING_PROBES) {
+            GeoBone b = c.bone(n + side);
+            if (b != null && solid(c.level, c.world(c.pivot(b)))) return true;
+        }
+        return false;
     }
 }

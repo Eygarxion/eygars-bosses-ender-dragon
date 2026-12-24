@@ -107,9 +107,10 @@ public final class DragonHitboxes {
     private float lastYaw = Float.NaN;
     private int[] aimBones;
     private int bHead = -1;
-    private Rig.Anim let;
-    private float[] letRot, letPos;
+    private Rig.Anim held, let;
+    private float[] heldRot, heldPos, letRot, letPos;
     private double letT = 9;
+    private float bent;
     private NeckStrike strike;
     private final float[] strikeAt = new float[3];
 
@@ -215,7 +216,11 @@ public final class DragonHitboxes {
         boolean acting = act != DragonData.NONE && act < ACTION.length && d.dragonDeathTime <= 0;
         if (ap != lastAction) {
             lastAction = ap;
-            actT = 0;
+            actT = letT = 0;
+            let = held;
+            letRot = heldRot;
+            letPos = heldPos;
+            held = null;
         } else if (newTick) actT += 1 / 20.0;
         pose.reset();
         // On the client, follow what GeckoLib is really drawing, blend included, so the
@@ -238,12 +243,14 @@ public final class DragonHitboxes {
                 apply(r, pose, action(act, st), Math.max(0.0, actT + pt / 20.0 - ACTION_BLEND));
         }
         if (newTick) letT += 1 / 20.0;
+        letGo(letT + pt / 20.0);
         if (acting) hold(r, action(act, st), actT);
-        else letGo(letT + pt / 20.0);
         pose.fk();
         procedural(st, act, newTick);
-        float bite = acting ? strikeWeight(act, (float) (actT + pt / 20.0 - ACTION_BLEND)) : 0;
-        if (bite > 0) {
+        if (acting && (act == DragonData.BITE || act == DragonData.GRAB))
+            bent = strikeWeight(act, (float) (actT + pt / 20.0 - ACTION_BLEND));
+        else if (newTick) bent = Math.max(0, bent - 0.2f);
+        if (bent > 0) {
             Vector3f at = d.getEntityData().get(DragonData.BITE_AT);
             world.set(
                     Mth.lerp(pt, d.xo, d.getX()),
@@ -252,7 +259,7 @@ public final class DragonHitboxes {
                     d.getYRot(),
                     DragonConfig.scale() / 16.0);
             world.model(at.x, at.y, at.z, strikeAt);
-            strike.apply(pose, strikeAt, bite);
+            strike.apply(pose, strikeAt, bent);
         }
         world.set(
                 Mth.lerp(pt, d.xo, d.getX()),
@@ -289,16 +296,13 @@ public final class DragonHitboxes {
 
     public static final double LET_GO = 0.25;
 
-    /**
-     * GeckoLib drops a finished action from one frame to the next, so the last pose is faded out.
-     */
+    /** GeckoLib drops an action from one frame to the next, so its last pose is faded out. */
     private void hold(Rig r, Seq q, double t) {
-        Rig.Anim a = r.anim(P + q.first);
-        if (a != null && q.then != null && t - ACTION_BLEND > a.length) a = r.anim(P + q.then);
-        let = a;
-        letT = 0;
-        letRot = pose.rot.clone();
-        letPos = pose.pos.clone();
+        held = r.anim(P + q.first);
+        if (held != null && q.then != null && t - ACTION_BLEND > held.length)
+            held = r.anim(P + q.then);
+        heldRot = pose.rot.clone();
+        heldPos = pose.pos.clone();
     }
 
     private void letGo(double t) {
@@ -328,7 +332,7 @@ public final class DragonHitboxes {
             lean.follow(st, Mth.wrapDegrees(y - lastYaw), (float) (d.getY() - d.yo), 0.05f);
             lastYaw = y;
         }
-        if (d.dragonDeathTime == 0) lean.apply((b, x, yy, z) -> pose.addRot(r.bone(b), x, yy, z));
+        lean.apply((b, x, yy, z) -> pose.addRot(r.bone(b), x, yy, z));
         if (!aim.idle())
             for (int i = 0; i < aimBones.length; i++)
                 pose.addRot(
